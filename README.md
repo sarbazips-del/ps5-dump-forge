@@ -94,7 +94,8 @@ NAS saved by its IP comes back under the same name with a new address, Forge upd
 While online, paired and saved devices are tabs in the file pickers. Their games can be converted and their folders
 can take outputs, but **Edit files** only browses them and extracts from them. **File Transfer** copies files and
 folders between any of them. A paired PS5's **Install pkg** adds `.pkg` files from this computer to the Install tab
-for that console, which reads them over the network.
+for that console, which reads them over the network. Connect's state and the app's designated private data folders
+are never shared with paired devices, including its key and saved credentials.
 
 In a browser, the tab's QR code opens the page on a phone, where File Transfer can upload to or download from the
 device serving the page.

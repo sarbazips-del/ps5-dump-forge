@@ -1321,15 +1321,36 @@ pub fn run() {
                 .and_then(|exe| catch_unwind(|| ps5_dump_forge_core::DataDirs::resolve(&exe)).ok())
                 .map(|d| d.webview());
             let connect = match app.path().app_data_dir() {
-                Ok(dir) => {
-                    let dir = dir.join("connect");
-                    let port = std::env::var("FORGE_FLINK_PORT")
-                        .ok()
-                        .and_then(|p| p.parse().ok())
-                        .unwrap_or(connect::PORT);
-                    Connect::start(&dir, port)
-                        .map(Arc::new)
-                        .map_err(|e| format!("Connect couldn't start: {}: {e}", dir.display()))
+                Ok(app_data) => {
+                    let dir = app_data.join("connect");
+                    let mut private = vec![app_data];
+                    #[cfg(not(any(target_os = "macos", target_os = "android")))]
+                    if let Some(webview) = &webview_dir {
+                        private.push(webview.clone());
+                    }
+                    // Android's internal sandbox also holds WebView and other app-private data;
+                    // Tauri's app_data_dir is a bundle-named folder inside it.
+                    let sandbox = if cfg!(target_os = "android") {
+                        app.path().data_dir().map(Some)
+                    } else {
+                        Ok(None)
+                    };
+                    sandbox
+                        .map_err(|e| format!("Connect couldn't start: no private data folder: {e}"))
+                        .and_then(|sandbox| {
+                            if let Some(sandbox) = sandbox {
+                                private.push(sandbox);
+                            }
+                            let port = std::env::var("FORGE_FLINK_PORT")
+                                .ok()
+                                .and_then(|p| p.parse().ok())
+                                .unwrap_or(connect::PORT);
+                            Connect::start_with_private(&dir, port, &private)
+                                .map(Arc::new)
+                                .map_err(|e| {
+                                    format!("Connect couldn't start: {}: {e}", dir.display())
+                                })
+                        })
                 }
                 Err(e) => Err(format!("Connect couldn't start: no app data folder: {e}")),
             };

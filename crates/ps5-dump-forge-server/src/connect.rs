@@ -414,6 +414,11 @@ impl Connect {
     /// Loads (or makes) the identity and peers in `dir` and starts the listener (port 0 = any)
     /// and the prober. A listener that can't bind is reported in `state()`, not an error.
     pub fn start(dir: &Path, port: u16) -> io::Result<Connect> {
+        Connect::start_with_private(dir, port, &[])
+    }
+
+    /// As `start`, also excluding the app's private folders from paired file access.
+    pub fn start_with_private(dir: &Path, port: u16, private: &[PathBuf]) -> io::Result<Connect> {
         // The PS5: peers reach only `/data` and the drives plugged in.
         let reach = cfg!(target_env = "ps5").then(|| {
             let roots = crate::PS5_ROOTS.map(PathBuf::from);
@@ -423,26 +428,36 @@ impl Connect {
         let drives = cfg!(windows).then(|| -> crate::connect_fs::DriveRoot {
             Arc::new(|letter| PathBuf::from(format!("{letter}:\\")))
         });
-        Connect::start_confined(dir, port, default_share_root(), reach, drives)
+        Connect::start_confined(dir, port, default_share_root(), reach, drives, private)
     }
 
     pub fn start_rooted(dir: &Path, port: u16, share_root: Option<PathBuf>) -> io::Result<Connect> {
-        Connect::start_confined(dir, port, share_root, None, None)
+        Connect::start_confined(dir, port, share_root, None, None, &[])
     }
 
-    /// `start_rooted` with the PS5's reach within the share root (`None`: all of it) and a
-    /// Windows PC's drives.
+    /// `start_rooted` with the PS5's reach within the share root (`None`: all of it), a
+    /// Windows PC's drives and any extra private folders (the state `dir` is always private).
     pub(crate) fn start_confined(
         dir: &Path,
         port: u16,
         share_root: Option<PathBuf>,
         reach: Option<crate::paths::Roots>,
         drives: Option<crate::connect_fs::DriveRoot>,
+        private: &[PathBuf],
     ) -> io::Result<Connect> {
         let identity = Identity::load_or_create(dir)?;
         let peers = Peers::load(dir)?;
         let nas = crate::nas::NasList::load(dir)?;
         nas.publish();
+        let share = share_root
+            .and_then(|r| dunce::canonicalize(r).ok())
+            .map(|root| {
+                crate::connect_fs::Share::new(root, reach)
+                    .with_drives(drives)
+                    .with_private(dir, private)
+            })
+            .transpose()?
+            .filter(|s| !s.private(&s.root));
         let (listener, listen_error) = match TcpListener::bind(("0.0.0.0", port)) {
             Ok(l) => (Some(l), None),
             Err(e) => (None, Some(format!("can't listen on port {port}: {e}"))),
@@ -476,8 +491,7 @@ impl Connect {
             conns: Mutex::default(),
             next_conn: AtomicU64::new(0),
             stop: AtomicBool::new(false),
-            share: (share_root.and_then(|r| dunce::canonicalize(r).ok()))
-                .map(|root| crate::connect_fs::Share::new(root, reach).with_drives(drives)),
+            share,
             lane_nonces: Mutex::default(),
             reads: Default::default(),
             writes: Default::default(),
@@ -2146,6 +2160,15 @@ mod tests {
         assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
         c.shutdown();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_share_root_inside_private_state_is_not_advertised() {
+        let dir = temp_dir("private-root");
+        let c = Connect::start_rooted(&dir, 0, Some(dir.clone())).unwrap();
+        assert!(c.inner.share.is_none());
+        c.shutdown();
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

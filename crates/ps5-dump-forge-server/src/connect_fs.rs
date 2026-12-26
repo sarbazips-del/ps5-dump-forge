@@ -108,10 +108,12 @@ pub(crate) type DriveRoot = Arc<dyn Fn(char) -> PathBuf + Send + Sync>;
 
 /// The share root (canonical), and on the PS5 within it only `/data` and the drives plugged in.
 /// On Windows every drive instead: `""` lists them and every path names its own (`D:/x`).
+/// Private folders are excluded on every platform, including aliases to them.
 pub struct Share {
     pub root: PathBuf,
     reach: Option<crate::paths::Roots>,
     drives: Option<Drives>,
+    private: Vec<PathBuf>,
 }
 
 struct Drives {
@@ -178,6 +180,7 @@ impl Share {
             root,
             reach,
             drives: None,
+            private: Vec::new(),
         }
     }
 
@@ -188,6 +191,55 @@ impl Share {
             stalled: Arc::default(),
         });
         self
+    }
+
+    /// Connect's state is always private; the GUI can also name its own data and WebView folders.
+    pub(crate) fn with_private(mut self, dir: &Path, more: &[PathBuf]) -> io::Result<Share> {
+        for p in std::iter::once(dir).chain(more.iter().map(PathBuf::as_path)) {
+            let real = real_path(p)?;
+            if !self.private.contains(&real) {
+                self.private.push(real);
+            }
+        }
+        Ok(self)
+    }
+
+    fn private_spelled(&self, p: &Path) -> bool {
+        self.private.iter().any(|root| p.starts_with(root))
+    }
+
+    /// The path itself or anything below it is private. The final link is followed only for this
+    /// check, never for an operation; a link to private data is hidden as well.
+    pub(crate) fn private(&self, p: &Path) -> bool {
+        self.private_spelled(p) || self.private_real(p)
+    }
+
+    fn private_real(&self, p: &Path) -> bool {
+        if self.private.is_empty() {
+            return false;
+        }
+        match real_path(p) {
+            Ok(real) => self.private_spelled(&real),
+            // An unresolvable link is never advertised as a way to private data.
+            Err(_) => fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()),
+        }
+    }
+
+    /// The listing already statted `p`; ordinary files need no second lookup, as their parent
+    /// is canonical. Directories (including Windows short/case aliases) and links still do.
+    fn private_entry(&self, p: &Path, m: &fs::Metadata) -> bool {
+        self.private_spelled(p)
+            || ((m.is_dir() || m.file_type().is_symlink()) && self.private_real(p))
+    }
+
+    /// A recursive delete or move of an ancestor would change private data too.
+    fn contains_private(&self, p: &Path) -> bool {
+        if self.private.iter().any(|root| root.starts_with(p)) {
+            return true;
+        }
+        !self.private.is_empty()
+            && real_path(p)
+                .is_ok_and(|real| self.private.iter().any(|root| root.starts_with(&real)))
     }
 
     /// `rel` split into its drive and the path on it; `None`: it names none.
@@ -209,6 +261,9 @@ impl Share {
 
     /// The local path `p` inside the share: its drive (Windows) and the path below that.
     pub(crate) fn below(&self, p: &Path) -> Option<(Option<char>, PathBuf)> {
+        if self.private(p) {
+            return None;
+        }
         let under = |p: &Path, root: &Path| p.strip_prefix(root).ok().map(Path::to_path_buf);
         let spelled = |p: &Path| match &self.drives {
             None => Some((None, under(p, &self.root)?)),
@@ -228,6 +283,58 @@ impl Share {
         self.reach.as_ref().and_then(|r| r.above(dir))
     }
 }
+
+/// Canonicalizes existing paths and the deepest existing parent of missing ones. A dangling link
+/// is followed for a privacy check too, so it cannot later expose a private file when it appears.
+fn real_path(p: &Path) -> io::Result<PathBuf> {
+    let p = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(p)
+    };
+    real_path_at(&p, 0)
+}
+
+fn real_path_at(p: &Path, links: usize) -> io::Result<PathBuf> {
+    if links > 40 {
+        return Err(io::Error::other(
+            "too many links while resolving a private path",
+        ));
+    }
+    let failed = match dunce::canonicalize(p) {
+        Ok(real) => return Ok(real),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => e,
+        Err(e) => return Err(e),
+    };
+    match fs::read_link(p) {
+        Ok(target) => {
+            let target = if target.is_absolute() {
+                target
+            } else {
+                p.parent().ok_or(failed)?.join(target)
+            };
+            return real_path_at(&target, links + 1);
+        }
+        Err(e)
+            if e.kind() == io::ErrorKind::NotFound || e.kind() == io::ErrorKind::InvalidInput => {}
+        Err(e) => return Err(e),
+    }
+    let (Some(parent), Some(part)) = (p.parent(), p.components().next_back()) else {
+        return Err(failed);
+    };
+    let mut real = real_path_at(parent, links)?;
+    match part {
+        std::path::Component::Normal(n) => real.push(n),
+        std::path::Component::ParentDir => {
+            real.pop();
+        }
+        std::path::Component::CurDir => {}
+        _ => return Err(failed),
+    }
+    Ok(real)
+}
+
+const PRIVATE: &str = "this path is private to this device";
 
 /// The peer's root-relative `rel` (`""` = the root): its folder resolved (links and all)
 /// inside the share root, its own name not followed; then the PS5's reach. Every RPC's path
@@ -281,6 +388,9 @@ fn locate_as(share: Option<&Share>, rel: &str, browse: bool) -> Result<PathBuf, 
         }
         real.join(name)
     };
+    if share.private(&p) {
+        return Err(PRIVATE.into());
+    }
     match &share.reach {
         Some(reach) => reach.reach(&p, browse),
         None => Ok(p),
@@ -361,10 +471,19 @@ pub fn list(root: Option<&Share>, rel: &str) -> Result<Vec<FsEntry>, String> {
             Ok(name) => (name, false),
             Err(raw) => (raw.to_string_lossy().into_owned(), true),
         };
+        if keep
+            .as_ref()
+            .is_some_and(|keep| !keep.iter().any(|k| *k == e.file_name()))
+        {
+            continue;
+        }
+        let path = e.path();
+        if root.is_some_and(|s| s.private_spelled(&path)) {
+            continue;
+        }
         let m = match &keep {
-            Some(keep) if !keep.iter().any(|k| *k == e.file_name()) => continue,
-            Some(_) => fs::metadata(e.path()),
-            None => fs::symlink_metadata(e.path()),
+            Some(_) => fs::metadata(&path),
+            None => fs::symlink_metadata(&path),
         };
         // Gone since `read_dir` listed it: left out; any other failure fails the listing.
         let m = match m {
@@ -372,6 +491,9 @@ pub fn list(root: Option<&Share>, rel: &str) -> Result<Vec<FsEntry>, String> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             Err(e) => return Err(format!("{}/{name}: {e}", dir.display())),
         };
+        if root.is_some_and(|s| s.private_entry(&path, &m)) {
+            continue;
+        }
         let special = describe(&m).is_none();
         let stat = describe(&m).unwrap_or(FsStat {
             dir: false,
@@ -1014,17 +1136,21 @@ impl Writes {
         })
     }
 
-    /// `rel` [`locate`]d, refused for the share root itself.
+    /// `rel` [`locate`]d, refused for the share root itself and ancestors of private data.
     fn own(root: Option<&Share>, rel: &str) -> Result<PathBuf, String> {
         if rel.is_empty() {
             return Err(format!(
                 "{REFUSED}the shared folder itself is not deleted or moved"
             ));
         }
-        locate(root, rel).map_err(|e| match e.starts_with(NOT_FOUND) {
+        let p = locate(root, rel).map_err(|e| match e.starts_with(NOT_FOUND) {
             true => e,
             false => format!("{REFUSED}{e}"),
-        })
+        })?;
+        if root.is_some_and(|s| s.contains_private(&p)) {
+            return Err(format!("{REFUSED}{PRIVATE}"));
+        }
+        Ok(p)
     }
 
     /// Whether a peer has a file here it created and hasn't renamed yet: one being written, or
@@ -1464,6 +1590,7 @@ impl Writes {
         }
         let sid = session.id();
         let p = locate(root, tmp)?;
+        locate(root, to)?;
         self.check(&p, me)?;
         let handle = self.create_at(session, p)?;
         let written = (|| {
@@ -3242,7 +3369,7 @@ mod tests {
     ) -> (Connect, Connect, Rpc, Handshake, [PathBuf; 2]) {
         let dirs = [temp_dir(&format!("{tag}-a")), temp_dir(&format!("{tag}-b"))];
         let share = Some(share.to_path_buf());
-        let a = Connect::start_confined(&dirs[0], 0, share, reach, drives).unwrap();
+        let a = Connect::start_confined(&dirs[0], 0, share, reach, drives, &[]).unwrap();
         let b = Connect::start_rooted(&dirs[1], 0, None).unwrap();
         let sa = a.state();
         let o =
@@ -3254,6 +3381,365 @@ mod tests {
 
     fn call(rpc: &mut Rpc, method: &str, path: &str) -> io::Result<Value> {
         rpc.call(method, serde_json::json!({ "path": path }))
+    }
+
+    fn names(rpc: &mut Rpc, path: &str) -> Vec<String> {
+        let v = call(rpc, "fs_list", path).unwrap();
+        let entries: Vec<FsEntry> = serde_json::from_value(v["entries"].clone()).unwrap();
+        entries.into_iter().map(|e| e.name).collect()
+    }
+
+    fn private_error<T: std::fmt::Debug>(result: io::Result<T>) {
+        let e = result.unwrap_err().to_string();
+        assert!(e.contains(PRIVATE), "{e}");
+    }
+
+    fn put(hs: &Handshake, tmp: &str, path: &str) -> io::Result<()> {
+        let mut lane = join_lane(hs, 0)?;
+        let req = Request {
+            id: 0,
+            method: "put".into(),
+            body: serde_json::json!({ "tmp": tmp, "path": path, "len": 4 }),
+        };
+        lane.send_frame(&req.frame()?)?;
+        let head = DataHead {
+            job: 0,
+            file: 0,
+            offset: 0,
+            hash: chunk_hash(b"evil"),
+            stat: None,
+        };
+        lane.send_data(&head, b"evil")?;
+        recv_written(&mut lane, 0, 0)
+    }
+
+    /// A paired peer can use public siblings but cannot discover, read or change Connect's state.
+    #[test]
+    fn paired_peers_cannot_access_connect_state() {
+        let base = temp_dir("private-state");
+        let share = base.join("share");
+        let dir = share.join("app/connect");
+        fs::create_dir_all(share.join("app")).unwrap();
+        fs::write(share.join("app/public.txt"), b"public").unwrap();
+        let a = Connect::start_rooted(&dir, 0, Some(share.clone())).unwrap();
+        let b = Connect::start_rooted(&base.join("peer"), 0, None).unwrap();
+        let o = crate::connect::pair_for_test(&b, &a, &format!("127.0.0.1:{}", a.me().port), true);
+        assert_eq!(o.state, "paired", "{o:?}");
+        let (mut rpc, hs) = b.session(&a.me().key_id).unwrap();
+        rpc.call("info", Value::Null).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        a.nas_save(&crate::nas::NasSave {
+            name: "Box".into(),
+            host: "127.0.0.1".into(),
+            port: Some(port),
+            password: Some("private-password".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        let files = ["node.key", "peers.json", "nas.json"];
+        let before: Vec<Vec<u8>> = files
+            .iter()
+            .map(|n| fs::read(dir.join(n)).unwrap())
+            .collect();
+        assert_eq!(before[0].len(), 32);
+        assert!(!before[1].is_empty());
+        assert!(String::from_utf8_lossy(&before[2]).contains("private-password"));
+
+        let touched = Arc::new(AtomicUsize::new(0));
+        let (del, mov, install) = (touched.clone(), touched.clone(), touched.clone());
+        a.set_delete_move(
+            Arc::new(move |_| {
+                del.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }),
+            Arc::new(move |_, _, _| {
+                mov.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }),
+        );
+        a.set_install(Arc::new(move |_| {
+            install.fetch_add(1, Ordering::SeqCst);
+            Ok(7)
+        }));
+
+        assert_eq!(names(&mut rpc, "app"), ["public.txt"]);
+        assert!(
+            call(&mut rpc, "stat", "app").unwrap()["dir"]
+                .as_bool()
+                .unwrap()
+        );
+        assert!(
+            call(&mut rpc, "free", "app").unwrap()["free"]
+                .as_u64()
+                .is_some()
+        );
+        let h = call(&mut rpc, "read_open", "app/public.txt").unwrap()["handle"]
+            .as_u64()
+            .unwrap();
+        let mut lane = join_lane(&hs, 0).unwrap();
+        assert_eq!(read_range(&mut lane, h, 0, 6).unwrap(), b"public");
+        drop(lane);
+        rpc.call("read_close", serde_json::json!({ "handle": h }))
+            .unwrap();
+        let h = call(&mut rpc, "create", "app/public.part").unwrap()["handle"]
+            .as_u64()
+            .unwrap();
+        rpc.call("close", serde_json::json!({ "handle": h }))
+            .unwrap();
+        for method in [
+            "stat",
+            "fs_list",
+            "read_open",
+            "mkdir",
+            "create",
+            "free",
+            "delete_path",
+        ] {
+            private_error(call(&mut rpc, method, "app/connect"));
+        }
+        for name in files {
+            let p = format!("app/connect/{name}");
+            for method in [
+                "stat",
+                "read_open",
+                "mkdir",
+                "create",
+                "remove",
+                "reattach",
+                "reopen",
+                "delete_path",
+                "install_here",
+            ] {
+                private_error(call(&mut rpc, method, &p));
+            }
+            let mut lane = join_lane(&hs, 0).unwrap();
+            let req = Request {
+                id: 0,
+                method: "read".into(),
+                body: serde_json::json!({ "path": p, "offset": 0, "len": 1000 }),
+            };
+            lane.send_frame(&req.frame().unwrap()).unwrap();
+            private_error(recv_answer(&mut lane));
+            let rename = |from: &str, to: &str| serde_json::json!({ "from": from, "to": to, "replace": true });
+            private_error(rpc.call("rename", rename("app/public.part", &p)));
+            private_error(rpc.call("rename", rename(&p, "app/stolen")));
+            private_error(rpc.call("move_path", rename("app/public.txt", &p)));
+            private_error(rpc.call("move_path", rename(&p, "app/stolen")));
+        }
+        private_error(call(&mut rpc, "mkdir", "app/connect/new"));
+        private_error(call(&mut rpc, "create", "app/connect/new"));
+        private_error(call(&mut rpc, "delete_path", "app"));
+        private_error(rpc.call(
+            "move_path",
+            serde_json::json!({ "from": "app", "to": "app-moved" }),
+        ));
+        private_error(rpc.call(
+            "move_path",
+            serde_json::json!({ "from": "app/public.txt", "to": "app" }),
+        ));
+        private_error(put(&hs, "app/connect/tmp", "app/stolen"));
+        private_error(put(&hs, "app/tmp", "app/connect/new"));
+        assert!(!share.join("app/tmp").exists());
+        assert!(!share.join("app/stolen").exists());
+        assert_eq!(touched.load(Ordering::SeqCst), 0);
+        call(&mut rpc, "delete_path", "app/public.txt").unwrap();
+        assert_eq!(touched.load(Ordering::SeqCst), 1);
+        for (name, bytes) in files.into_iter().zip(before) {
+            assert_eq!(fs::read(dir.join(name)).unwrap(), bytes, "{name}");
+        }
+        drop(rpc);
+        a.shutdown();
+        b.shutdown();
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    /// The GUI's app data and Android's sandbox are private, not their public parent or siblings.
+    #[test]
+    fn private_app_folders_are_hidden_from_paired_peers() {
+        let base = temp_dir("private-app");
+        let share = base.join("share");
+        let sandbox = share.join("data/user/0/package");
+        let app = sandbox.join("bundle");
+        let dir = app.join("connect");
+        fs::create_dir_all(sandbox.join("files")).unwrap();
+        fs::create_dir_all(app.join("webview")).unwrap();
+        fs::create_dir_all(share.join("data/user/0/package-public")).unwrap();
+        fs::write(sandbox.join("files/secret"), b"sandbox secret").unwrap();
+        fs::write(app.join("prefs.json"), b"app preferences").unwrap();
+        fs::write(share.join("data/user/0/public.txt"), b"public").unwrap();
+        let private = [app.clone(), sandbox.clone()];
+        let a =
+            Connect::start_confined(&dir, 0, Some(share.clone()), None, None, &private).unwrap();
+        let b = Connect::start_rooted(&base.join("peer"), 0, None).unwrap();
+        let o = crate::connect::pair_for_test(&b, &a, &format!("127.0.0.1:{}", a.me().port), true);
+        assert_eq!(o.state, "paired", "{o:?}");
+        let (mut rpc, _) = b.session(&a.me().key_id).unwrap();
+        assert_eq!(
+            names(&mut rpc, "data/user/0"),
+            ["package-public", "public.txt"]
+        );
+        assert_eq!(names(&mut rpc, "data"), ["user"]);
+        assert!(
+            call(&mut rpc, "stat", "data/user/0").unwrap()["dir"]
+                .as_bool()
+                .unwrap()
+        );
+        assert!(
+            call(&mut rpc, "free", "data/user/0").unwrap()["free"]
+                .as_u64()
+                .is_some()
+        );
+        assert!(call(&mut rpc, "read_open", "data/user/0/public.txt").is_ok());
+        for p in [
+            "data/user/0/package",
+            "data/user/0/package/bundle",
+            "data/user/0/package/bundle/connect/node.key",
+            "data/user/0/package/bundle/prefs.json",
+            "data/user/0/package/files/secret",
+        ] {
+            for method in ["stat", "fs_list", "read_open", "create", "mkdir", "free"] {
+                private_error(call(&mut rpc, method, p));
+            }
+        }
+        let touched = Arc::new(AtomicUsize::new(0));
+        let (del, mov) = (touched.clone(), touched.clone());
+        a.set_delete_move(
+            Arc::new(move |_| {
+                del.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }),
+            Arc::new(move |_, _, _| {
+                mov.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }),
+        );
+        private_error(call(&mut rpc, "delete_path", "data/user/0"));
+        private_error(rpc.call(
+            "move_path",
+            serde_json::json!({ "from": "data/user/0", "to": "other" }),
+        ));
+        assert_eq!(touched.load(Ordering::SeqCst), 0);
+        let share = Share::new(dunce::canonicalize(&share).unwrap(), None)
+            .with_private(&dir, &private)
+            .unwrap();
+        assert!(share.below(&app.join("prefs.json")).is_none());
+        assert!(share.below(&sandbox.join("files/secret")).is_none());
+        assert!(
+            share
+                .below(&share.root.join("data/user/0/public.txt"))
+                .is_some()
+        );
+        drop(rpc);
+        a.shutdown();
+        b.shutdown();
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn default_share_hides_private_app_data() {
+        let base = temp_dir("private-default");
+        let app = base.join("app");
+        let dir = app.join("connect");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(base.join("public.txt"), b"public").unwrap();
+        let a = Connect::start_with_private(&dir, 0, &[app.clone()]).unwrap();
+        let peer = temp_dir("private-default-peer");
+        let b = Connect::start_rooted(&peer, 0, None).unwrap();
+        let o = crate::connect::pair_for_test(&b, &a, &format!("127.0.0.1:{}", a.me().port), true);
+        assert_eq!(o.state, "paired", "{o:?}");
+        let (mut rpc, _) = b.session(&a.me().key_id).unwrap();
+        assert_eq!(rpc.call("info", Value::Null).unwrap()["share_root"], "/");
+        let rel = |p: &Path| p.strip_prefix("/").unwrap().to_str().unwrap().to_string();
+        assert_eq!(names(&mut rpc, &rel(&base)), ["public.txt"]);
+        private_error(call(&mut rpc, "stat", &rel(&app)));
+        private_error(call(&mut rpc, "read_open", &rel(&dir.join("node.key"))));
+        assert!(call(&mut rpc, "read_open", &rel(&base.join("public.txt"))).is_ok());
+        drop(rpc);
+        a.shutdown();
+        b.shutdown();
+        fs::remove_dir_all(base).unwrap();
+        fs::remove_dir_all(peer).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_symlink_aliases_are_hidden() {
+        let base = temp_dir("private-links");
+        let share = base.join("share");
+        let dir = share.join("app/connect");
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(share.join("public")).unwrap();
+        let a = Connect::start_rooted(&dir, 0, Some(share.clone())).unwrap();
+        let b = Connect::start_rooted(&base.join("peer"), 0, None).unwrap();
+        let o = crate::connect::pair_for_test(&b, &a, &format!("127.0.0.1:{}", a.me().port), true);
+        assert_eq!(o.state, "paired", "{o:?}");
+        let (mut rpc, _) = b.session(&a.me().key_id).unwrap();
+        std::os::unix::fs::symlink(&dir, share.join("alias")).unwrap();
+        std::os::unix::fs::symlink(dir.join("node.key"), share.join("key-link")).unwrap();
+        std::os::unix::fs::symlink(dir.join("missing"), share.join("dangling")).unwrap();
+        std::os::unix::fs::symlink(share.join("app"), share.join("parent-link")).unwrap();
+        std::os::unix::fs::symlink(share.join("public"), share.join("public-link")).unwrap();
+        assert_eq!(
+            names(&mut rpc, ""),
+            ["app", "parent-link", "public", "public-link"]
+        );
+        assert!(
+            call(&mut rpc, "stat", "public-link").unwrap()["link"]
+                .as_bool()
+                .unwrap()
+        );
+        for p in [
+            "alias",
+            "alias/node.key",
+            "key-link",
+            "dangling",
+            "parent-link/connect/node.key",
+        ] {
+            private_error(call(&mut rpc, "stat", p));
+            private_error(call(&mut rpc, "read_open", p));
+        }
+        private_error(call(&mut rpc, "fs_list", "alias"));
+        private_error(call(&mut rpc, "mkdir", "alias/new"));
+        private_error(call(&mut rpc, "create", "alias/new"));
+        drop(rpc);
+        a.shutdown();
+        b.shutdown();
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    /// Windows' drive list still works; a Connect state folder on another drive is private.
+    #[test]
+    fn private_connect_state_is_hidden_on_windows_drives() {
+        let base = temp_dir("private-drives");
+        let share = base.join("C");
+        let dir = base.join("D/Users/Forge/connect");
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(share.join("Users")).unwrap();
+        fs::create_dir_all(base.join("D/Games")).unwrap();
+        fs::write(dir.parent().unwrap().join("public.txt"), b"public").unwrap();
+        fs::write(base.join("D/Games/x.pkg"), b"package").unwrap();
+        let at = base.clone();
+        let drives: DriveRoot = Arc::new(move |l| at.join(l.to_string()));
+        let a = Connect::start_confined(&dir, 0, Some(share), None, Some(drives), &[]).unwrap();
+        let b = Connect::start_rooted(&base.join("peer"), 0, None).unwrap();
+        let o = crate::connect::pair_for_test(&b, &a, &format!("127.0.0.1:{}", a.me().port), true);
+        assert_eq!(o.state, "paired", "{o:?}");
+        let (mut rpc, _) = b.session(&a.me().key_id).unwrap();
+        assert_eq!(names(&mut rpc, ""), ["C:", "D:"]);
+        assert_eq!(names(&mut rpc, "D:/Users/Forge"), ["public.txt"]);
+        assert!(call(&mut rpc, "read_open", "D:/Games/x.pkg").is_ok());
+        for p in ["D:/Users/Forge/connect", "D:/Users/Forge/connect/node.key"] {
+            for method in ["stat", "fs_list", "read_open", "mkdir", "create", "free"] {
+                private_error(call(&mut rpc, method, p));
+            }
+        }
+        drop(rpc);
+        a.shutdown();
+        b.shutdown();
+        fs::remove_dir_all(base).unwrap();
     }
 
     /// A Windows PC's drives, temp folders here: listed, addressed, confined, never changed.
@@ -3509,12 +3995,19 @@ mod tests {
     #[test]
     fn a_ps5_share_reaches_only_data_and_mounted_drives() {
         let share = temp_dir("reach");
-        for d in ["user/data/g", "mnt/usb0", "mnt/usb1", "system"] {
+        for d in [
+            "user/data/g",
+            "user/data/dumpforge/connect",
+            "mnt/usb0",
+            "mnt/usb1",
+            "system",
+        ] {
             fs::create_dir_all(share.join(d)).unwrap();
         }
         let share = dunce::canonicalize(&share).unwrap();
         std::os::unix::fs::symlink(share.join("user/data"), share.join("data")).unwrap();
         fs::write(share.join("user/data/g/f"), b"game").unwrap();
+        fs::write(share.join("user/data/dumpforge/public.txt"), b"public").unwrap();
         fs::write(share.join("system/secret"), b"no").unwrap();
         let roots = [
             (share.join("data"), false),
@@ -3522,7 +4015,15 @@ mod tests {
             (share.join("mnt/usb1"), true),
         ];
         let reach = crate::paths::Roots::fake(&roots, crate::paths::fake_statfs);
-        let (a, b, mut rpc, _hs, dirs) = paired_within("reach", &share, Some(reach), None);
+        let dir = share.join("user/data/dumpforge/connect");
+        let peer_dir = temp_dir("reach-b");
+        let a =
+            Connect::start_confined(&dir, 0, Some(share.clone()), Some(reach), None, &[]).unwrap();
+        let b = Connect::start_rooted(&peer_dir, 0, None).unwrap();
+        let o = crate::connect::pair_for_test(&b, &a, &format!("127.0.0.1:{}", a.me().port), true);
+        assert_eq!(o.state, "paired", "{o:?}");
+        let (mut rpc, _hs) = b.session(&a.me().key_id).unwrap();
+        let dirs = [dir, peer_dir];
         let names = |rpc: &mut Rpc, path: &str| -> Vec<FsEntry> {
             let v = call(rpc, "fs_list", path).unwrap();
             serde_json::from_value(v["entries"].clone()).unwrap()
@@ -3533,6 +4034,16 @@ mod tests {
         let data: FsStat = serde_json::from_value(call(&mut rpc, "stat", "data").unwrap()).unwrap();
         assert!(data.dir && !data.link);
         assert_eq!(names(&mut rpc, "data/g")[0].name, "f");
+        let forge = names(&mut rpc, "data/dumpforge");
+        assert_eq!(forge.len(), 1);
+        assert_eq!(forge[0].name, "public.txt");
+        private_error(call(&mut rpc, "stat", "data/dumpforge/connect"));
+        private_error(call(&mut rpc, "fs_list", "data/dumpforge/connect"));
+        private_error(call(
+            &mut rpc,
+            "read_open",
+            "data/dumpforge/connect/node.key",
+        ));
         let refused = |rpc: &mut Rpc, method: &str, body: Value| {
             let e = rpc.call(method, body).unwrap_err().to_string();
             assert!(
@@ -3575,7 +4086,9 @@ mod tests {
         assert!(call(&mut rpc, "mkdir", "mnt/usb0/out").is_ok());
         refused(&mut rpc, "mkdir", at("mnt/usb1/out"));
         refused(&mut rpc, "mkdir", at("mnt/out"));
-        drop((rpc, a, b));
+        drop(rpc);
+        a.shutdown();
+        b.shutdown();
         for d in dirs.iter().chain([&share]) {
             let _ = fs::remove_dir_all(d);
         }
