@@ -157,7 +157,7 @@ jobs:
           else
             status=$?
             cat /tmp/forge-android-build.log
-            diagnostics=$(sed -E 's/\x1B\[[0-9;]*[mK]//g' /tmp/forge-android-build.log | grep -v -E '^[[:space:]]*= note:|^[[:space:]]*\||^--$' | grep -i -E 'error(\[|:)|ld(\.lld)?:|undefined (symbol|reference)|cannot find|not found|could not|failed|failure|exception|what went wrong|^e:' | cut -c1-400 | tail -15 || true)
+            diagnostics=$(sed -E 's/\x1B\[[0-9;]*[mK]//g' /tmp/forge-android-build.log | grep -v -E '^[[:space:]]*= note:[[:space:]]*"|^[[:space:]]*\|$|^--$' | cut -c1-400 | tail -20 || true)
             if [[ -z $diagnostics ]]; then diagnostics=$(tail -15 /tmp/forge-android-build.log | cut -c1-400); fi
             diagnostics=${diagnostics//'%'/'%25'}
             diagnostics=${diagnostics//$'\r'/'%0D'}
