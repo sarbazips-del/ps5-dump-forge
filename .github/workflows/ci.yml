@@ -76,12 +76,58 @@ jobs:
       - if: matrix.fmt
         working-directory: app
         run: node scripts/check-android-update.mjs && node scripts/check-update.mjs
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy
+        run: |
+          if cargo clippy --workspace --all-targets --locked -- -D warnings > clippy.log 2>&1; then
+            cat clippy.log
+          else
+            status=$?
+            cat clippy.log
+            diagnostics=$(grep -A8 -B2 -E '(^|[[:space:]])(error|warning)(\[|:)' clippy.log | head -80 || true)
+            if [[ -n $diagnostics ]]; then
+              diagnostics=${diagnostics//'%'/'%25'}
+              diagnostics=${diagnostics//$'\r'/'%0D'}
+              diagnostics=${diagnostics//$'\n'/'%0A'}
+              echo "::error::$diagnostics"
+            fi
+            exit "$status"
+          fi
       - run: cargo test --workspace --locked --release
       # Every target onto real exFAT and FAT32 volumes (hdiutil, no root): macOS's drivers
       # renumber a file's inode at its first write and exFAT has no RENAME_EXCL.
       - if: runner.os == 'macOS'
         run: cargo test -p ps5-dump-forge-core --test fat_volumes --locked --release -- --ignored
+
+  android:
+    name: android (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: 'platform-tools platforms;android-37 build-tools;37.0.0 ndk;29.0.13846066'
+      - name: Pinned Rust and Android ARM64 target
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add aarch64-linux-android
+      - working-directory: app
+        run: npm ci && npm run build
+      - name: Build Android ARM64 debug APK
+        working-directory: app
+        run: npm exec -- tauri android build --ci --debug --target aarch64 --apk
+      - name: Android JVM policy tests
+        run: app/src-tauri/gen/android/gradlew -p app/src-tauri/gen/android :app:testUniversalDebugUnitTest
 
   fsck:
     # Independent checks: the writers' own read-back can share their bugs,
