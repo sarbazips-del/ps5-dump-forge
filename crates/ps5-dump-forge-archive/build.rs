@@ -14,6 +14,12 @@ fn main() {
         let dir = android_cpp_runtime();
         println!("cargo:rustc-link-search=native={}", dir.display());
         println!("cargo:rustc-link-lib=static=c++_static");
+        // unrar_sys also unconditionally asks for -lpthread on non-Windows. Bionic has
+        // pthread in libc and no standalone library; alias it for the final Rust link.
+        let out = std::path::PathBuf::from(var("OUT_DIR"));
+        std::fs::write(out.join("libpthread.so"), "INPUT ( -lc )\n")
+            .expect("write Android pthread linker alias");
+        println!("cargo:rustc-link-search=native={}", out.display());
     }
     let w = if var("CARGO_CFG_TARGET_OS") == "windows" || var("CARGO_CFG_TARGET_ENV") == "ps5" {
         2
