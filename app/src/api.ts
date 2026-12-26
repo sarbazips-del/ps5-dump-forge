@@ -421,7 +421,7 @@ export const useOffline = transport.useOffline;
 export const serverAddress = transport.address;
 export const debugBuild = transport.debug;
 
-export type RuntimePlatform = "host" | "ps5";
+export type RuntimePlatform = "host" | "ps5" | "android";
 
 export type PackageContent = "game" | "patch" | "additional_content" | "unknown";
 
@@ -610,6 +610,7 @@ export const connect = {
 
 /** Rejects when unknown. */
 export const runtimePlatform: () => Promise<RuntimePlatform> = transport.platform;
+export const androidFiles = transport.androidFiles;
 
 /** PS5 only. */
 export const jobNotifications = {
@@ -669,7 +670,7 @@ export const api = {
       ? Promise.all([invoke<string | null>("home_folder", {}), invoke<string[]>("local_roots", {})]).then(([home, vols]): DirListing => ({
           path: null,
           parent: null,
-          entries: (home === null ? vols : [home, ...vols]).map((p) => ({ name: basename(p) || p, path: p, dir: true, size: null })),
+          entries: [...new Set(home === null ? vols : [home, ...vols])].map((p) => ({ name: basename(p) || p, path: p, dir: true, size: null })),
         }))
       : invoke<DirListing>("list_dir", { path, explorer: true }).then(async (l) => (path === null ? shownRoots(l, await runtimePlatform().catch(() => "ps5")) : l)),
   /** http build on the PS5: `/data` in bytes; null when unknown. */
@@ -748,6 +749,15 @@ export async function dropContents(item: DropItem): Promise<{ files: { path: str
 
 export function errorText(e: unknown): string {
   return readable(typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
+}
+
+export function androidFileError(e: unknown): string {
+  const code = typeof e === "string" ? e : e instanceof Error ? e.message : "";
+  const t = msg().androidFiles;
+  if (code === "permission") return t.permission;
+  if (code === "busy") return t.busy;
+  if (["storage", "picker", "invalid", "unsupported", "exists"].includes(code)) return t.failed;
+  return errorText(e);
 }
 
 // Decimal units, the same in every language; only the decimal mark follows it.

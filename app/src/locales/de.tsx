@@ -10,6 +10,18 @@ const FILES = { one: "Datei", other: "Dateien" };
 const CHECKS = { one: "Prüfung", other: "Prüfungen" };
 
 const de: Messages = {
+  androidFiles: {
+    importFile: "Datei importieren",
+    importFolder: "Ordner importieren",
+    export: "Exportieren",
+    exportName: (name) => `${name} exportieren`,
+    imported: "Auf dieses Gerät importiert.",
+    exported: "Exportiert.",
+    hint: "Android kopiert ausgewählte Dateien in den Forge-Speicher. Exportiere fertige Dateien, um sie anderswo aufzubewahren.",
+    permission: "Android hat den Zugriff verweigert. Wähle einen Ort, den Forge lesen oder beschreiben darf.",
+    busy: "Eine andere Dateioperation läuft bereits. Warte, bis sie abgeschlossen ist.",
+    failed: "Android konnte die Dateioperation nicht abschließen. Versuche es erneut oder wähle einen anderen Ort.",
+  },
   // App.tsx
   app: {
     screens: "Bereiche",

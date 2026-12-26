@@ -9,6 +9,18 @@ const PKGS = (n: number) => `${num(n)} 個のパッケージ`;
 
 
 const ja: Messages = {
+  androidFiles: {
+    importFile: "ファイルをインポート",
+    importFolder: "フォルダーをインポート",
+    export: "エクスポート",
+    exportName: (name) => `${name} をエクスポート`,
+    imported: "このデバイスにインポートしました。",
+    exported: "エクスポートしました。",
+    hint: "Android は選択したファイルを Forge のストレージにコピーします。完成したファイルを別の場所に保存するにはエクスポートしてください。",
+    permission: "Android がアクセスを拒否しました。Forge が読み書きできる場所を選択してください。",
+    busy: "別のファイル操作が実行中です。完了するまでお待ちください。",
+    failed: "Android はこのファイル操作を完了できませんでした。もう一度試すか、別の場所を選択してください。",
+  },
   // App.tsx
   app: {
     screens: "画面",

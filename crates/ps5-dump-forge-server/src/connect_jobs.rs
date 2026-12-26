@@ -162,7 +162,8 @@ fn from_flink(me: &str, share: &Share, s: &str) -> Option<String> {
     if f.scheme != Scheme::Flink || f.key_id != me {
         return None;
     }
-    Some(share.spelled(&f.path).to_string_lossy().into_owned())
+    let p = share.spelled(&f.path);
+    (!share.private(&p)).then(|| p.to_string_lossy().into_owned())
 }
 
 impl Mirror {
@@ -431,6 +432,31 @@ mod tests {
         for d in dirs {
             fs::remove_dir_all(d).unwrap();
         }
+    }
+
+    #[test]
+    fn private_paths_are_not_mirrored_as_flink_paths() {
+        let base = temp_dir("private");
+        let dir = base.join("app/connect");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("node.key"), b"secret").unwrap();
+        fs::write(base.join("public.txt"), b"public").unwrap();
+        let root = dunce::canonicalize(&base).unwrap();
+        let share = Share::new(root.clone(), None)
+            .with_private(&dir, &[])
+            .unwrap();
+        let me = "0".repeat(32);
+        assert!(to_flink(&me, &share, dir.join("node.key").to_str().unwrap()).is_none());
+        assert!(from_flink(&me, &share, &format!("flink://{me}/app/connect/node.key")).is_none());
+        assert_eq!(
+            to_flink(&me, &share, base.join("public.txt").to_str().unwrap()),
+            Some(format!("flink://{me}/public.txt"))
+        );
+        assert_eq!(
+            from_flink(&me, &share, &format!("flink://{me}/public.txt")),
+            Some(root.join("public.txt").to_string_lossy().into_owned())
+        );
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]

@@ -199,8 +199,11 @@ link-local; a non-local `dial` is refused, a non-local inbound peer dropped; a N
 MACed with BLAKE3 but **not encrypted** (plaintext on the LAN). A paired peer reaches this console's `/`
 (the share root; a computer's is `/` too, a Windows PC's its list of drives, `C:`, `D:`), on the PS5 (by user
 request) only `/data` and the drives mounted within it: `/` lists `data` (and `mnt` while a drive is mounted),
-`mnt` the mounted drives, and every RPC refuses another path. On the PS5 the name is the console's nickname
-(`sceRegMgrGetStr` 0x02050000). Pairing is approved on the device asked (FLINK v2: X25519 with a commitment, a six-digit check number both screens show). Session adds
+`mnt` the mounted drives, and every RPC refuses another path. Connect's state folder is always private (even
+under a share root); the GUI also excludes its app data and Android's internal sandbox. Private entries and
+links to them are hidden; deleting or moving an ancestor that contains them is refused. On the PS5 the
+name is the console's nickname (`sceRegMgrGetStr` 0x02050000). Pairing is approved on the device asked
+(FLINK v2: X25519 with a commitment, a six-digit check number both screens show). Session adds
 `connect_url` (`<url>/#connect`, the Connect tab's QR). A paired peer reads and writes this device's files
 as `flink://<key_id>/<path>` (`connect_fs.rs`; FLINK RPCs `stat`, `fs_list`, `read_open`/`read_close`,
 `mkdir`, `create`, `sync`, `close`, `rename`, `remove`, `free`, `reattach`, `delete_path`/`move_path` (a peer's Delete and Move to:

@@ -40,7 +40,7 @@ export function Queue(props: { jobs: Job[]; dispatch: (a: Action) => void; onEdi
   const [platform, setPlatform] = useState<RuntimePlatform | null>(null);
   useEffect(() => void runtimePlatform().then(setPlatform, () => {}), []);
   const snap = useConnectState();
-  const installs = platform === "ps5" || (platform === "host" && !!snap.state?.devices.some((d) => d.platform === "ps5" && d.online));
+  const installs = platform === "ps5" || ((platform === "host" || platform === "android") && !!snap.state?.devices.some((d) => d.platform === "ps5" && d.online));
   const held = useQueueHeld();
   // The app starts unheld and the web page follows the poller; this also covers a webview reload.
   useEffect(() => void api.queueHeld().catch(() => {}), []);

@@ -56,6 +56,18 @@ const LANGS: Noun = { one: "لغة واحدة", two: "لغتان", few: "لغا�
 const CHANGES_ACC: Noun = { one: "تغيير واحد", two: "تغييرين", few: "تغييرات", many: "تغييرًا", other: "تغيير" };
 
 const ar: Messages = {
+  androidFiles: {
+    importFile: "استيراد ملف",
+    importFolder: "استيراد مجلد",
+    export: "تصدير",
+    exportName: (name) => `تصدير ${iso(name)}`,
+    imported: "تم الاستيراد إلى هذا الجهاز.",
+    exported: "تم التصدير.",
+    hint: "ينسخ Android الملفات المحددة إلى تخزين Forge. صدّر الملفات النهائية للاحتفاظ بها في مكان آخر.",
+    permission: "رفض Android الوصول. اختر موقعًا يستطيع Forge قراءته أو الكتابة فيه.",
+    busy: "هناك عملية ملفات أخرى قيد التنفيذ بالفعل. انتظر حتى تنتهي.",
+    failed: "تعذّر على Android إكمال عملية الملفات. حاول مجددًا أو اختر موقعًا آخر.",
+  },
   // App.tsx
   app: {
     screens: "الأقسام",

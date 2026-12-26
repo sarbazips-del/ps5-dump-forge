@@ -123,7 +123,7 @@ export function chosenMode(state: CheckState | null, current: boolean, kind: str
 
 // Rates measured for issue #43. ponytail: fixed rates, not this device's own.
 const REBUILD_PS5_PKG = 26e6; // bytes/s: a .pkg's Kraken on a PS5
-const REBUILD_RATE: Record<RuntimePlatform, number> = { ps5: 60e6, host: 200e6 };
+const REBUILD_RATE: Record<RuntimePlatform, number> = { ps5: 60e6, host: 200e6, android: 60e6 };
 
 /** Issue #43: how long a rebuild takes, said before Apply. `size`: the game's bytes. */
 function rebuildTime(t: Messages["edit"], platform: RuntimePlatform | null, kind: string, size: number): string | null {

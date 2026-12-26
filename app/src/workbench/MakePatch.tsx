@@ -70,7 +70,7 @@ export function MakePatch(p: ToolProps) {
     );
 
   const chooseChanges = async () => {
-    const path = await pick({ directory: true, title: t.pickTitle, start: dirname(source) });
+    const path = await pick({ directory: true, title: t.pickTitle, start: dirname(source), importFolder: true });
     if (path === null) return;
     setChanges({ base: source, path });
   };

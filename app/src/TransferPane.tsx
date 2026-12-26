@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 
-import { api, errorText, prettyBytes, web, type DirEntry, type DirListing } from "./api";
+import { androidFileError, androidFiles, api, errorText, prettyBytes, web, type DirEntry, type DirListing } from "./api";
 import { basename, Dots, isPeer, joinPath, usePeerPath } from "./common";
 import { Bookmarks, BookmarkToggle } from "./bookmarks";
 import { MAX_ROWS } from "./Edit";
@@ -62,6 +62,7 @@ export function TransferPane(props: {
   const t = useMessages().transfer;
   const peerPath = usePeerPath();
   const [trail, setTrail] = useState<Crumb[]>([]);
+  const [roots, setRoots] = useState<string[]>([]);
   const [listed, setListed] = useState<{ key: string; n: number; listing: DirListing } | null>(null);
   const [listError, setListError] = useState<{ key: string; text: string } | null>(null);
   const [filter, setFilter] = useState("");
@@ -71,6 +72,13 @@ export function TransferPane(props: {
   const want = useRef<{ path: string; after: number } | null>(null);
   const grid = useRef<HTMLDivElement>(null);
   const press = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (!androidFiles || props.root !== null) return;
+    let gone = false;
+    void api.listDir(null).then((l) => { if (!gone) setRoots(l.entries.map((e) => e.path)); }, () => {});
+    return () => void (gone = true);
+  }, [props.root]);
 
   useEffect(() => {
     let gone = false;
@@ -105,7 +113,7 @@ export function TransferPane(props: {
       setListError(null);
     } catch (e) {
       if (mine !== seq.current) return;
-      setListError({ key: at, text: errorText(e) });
+      setListError({ key: at, text: androidFiles && props.root === null ? androidFileError(e) : errorText(e) });
     }
   };
   useEffect(() => {
@@ -167,13 +175,13 @@ export function TransferPane(props: {
     }
   };
   const parent = listing?.parent ?? null;
-  // The app's own pane: Up from a filesystem root lists the drives (#94).
-  const toDrives = !web && props.root === null && parent === null && listing?.path != null;
+  // The app's own pane: Up from a filesystem root lists the drives (#94); Android stops at managed roots.
+  const toDrives = !web && props.root === null && listing?.path != null && (parent === null || (!!androidFiles && roots.includes(listing.path)));
   const canUp = trail.length > 1 || parent !== null || toDrives;
   const up = () => {
     if (trail.length > 1) go(trail.slice(0, -1), trail[trail.length - 1].row ?? trail[trail.length - 1].path ?? "");
-    else if (parent !== null) go([{ path: parent, name: basename(parent) || parent }], here?.path ?? "");
     else if (toDrives) go([{ path: null, name: "" }], here?.path ?? "");
+    else if (parent !== null) go([{ path: parent, name: basename(parent) || parent }], here?.path ?? "");
   };
   const refresh = () => {
     if (refreshing) return;

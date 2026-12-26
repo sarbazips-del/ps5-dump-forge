@@ -8,7 +8,7 @@ import { Icon, type IconName } from "./icons";
 import { nasRoot } from "./Picker";
 import { useConnectState } from "./useConnectState";
 
-/** The tab list's prefix; `LOCAL` is the PS5's own tab (device ids hold `://`, so it can't clash). */
+/** The tab list's prefix; `LOCAL` is the PS5's or Android's own tab (device ids hold `://`). */
 export const FILES_TABS = "files-dev";
 export const LOCAL = "local";
 

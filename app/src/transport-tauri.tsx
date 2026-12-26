@@ -9,19 +9,27 @@ import { picker, type Listing, type SavedDevices } from "./Picker";
 import type { DropEvent, Transport, Unlisten } from "./transport";
 import { AndroidUpdateError, androidDiscovery, checkAndroidUpdate, type AndroidCandidate, type InstalledAndroid } from "./android-update";
 
+const IS_ANDROID = /Android/i.test(navigator.userAgent);
+
 /** This device's roots in the picker: the home folder and the volume folders there are (Windows:
  * each drive A: to Z:; Linux: also every mounted disk), checked for existence only by
  * `local_roots`; a root lists when opened. */
 async function localRoots(): Promise<Listing> {
   const [home, vols] = await Promise.all([invoke<string | null>("home_folder"), invoke<string[]>("local_roots")]);
-  const paths = home === null ? vols : [home, ...vols];
+  const paths = [...new Set(home === null ? vols : [home, ...vols])];
   return { path: null, parent: null, entries: paths.map((p) => ({ name: basename(p) || p, path: p, dir: true, size: null })) };
 }
 
 /** Forge's picker: this device's folders and, while another device is online, a tab for each. */
+const androidFiles = IS_ANDROID ? {
+  import: (directory: boolean, multiple: boolean, destination?: string) => invoke<string[]>("android_files_pick", { directory, multiple, destination: destination ?? null }),
+  export: (path: string) => invoke<boolean>("android_files_export", { path }),
+} : undefined;
+
 const { pick, pickFiles } = picker({
   list: (path) => (path === null ? localRoots() : invoke("list_dir", { path })),
   saved: () => invoke<SavedDevices>("connect_state"),
+  import: androidFiles?.import,
 });
 
 /** The webview's drag and drop (Tauri 2 keeps it on, so the page sees no HTML5 file drops).
@@ -51,7 +59,7 @@ function onDrop(f: (d: DropEvent) => void, over?: (at: { x: number; y: number } 
 }
 
 let selfUpdates = false;
-let android = false;
+let android = IS_ANDROID;
 let androidCandidate: AndroidCandidate | null = null;
 
 function nativeError(e: unknown): never {
@@ -123,7 +131,7 @@ export const transport: Transport = {
   useOffline: () => false,
   address: () => null,
   debug: () => false,
-  platform: () => Promise.resolve("host"),
+  platform: () => Promise.resolve(IS_ANDROID ? "android" : "host"),
   notifications: () => Promise.resolve(null),
   setNotifications: () => Promise.resolve(null),
   updateTarget: async () => {
@@ -135,6 +143,7 @@ export const transport: Transport = {
   startUpdate: (version) => android ? installAndroidUpdate(version) : invoke(selfUpdates ? "install_update" : "open_update", { version }),
   discoverAndroidUpdate,
   cancelAndroidUpdate,
+  androidFiles,
   onDrop,
   // A drop here is a host path: an `add` takes it as it is.
   stage: () => Promise.reject("Uploads are for the web page only."),

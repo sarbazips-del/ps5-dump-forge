@@ -4,6 +4,8 @@ import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "
 
 import {
   api,
+  androidFileError,
+  androidFiles,
   connect,
   errorText,
   web,
@@ -86,9 +88,10 @@ function rateLabel(t: T, stage: string): string {
 
 /** Only Finder gets its face; the http build shows the path, selected, to copy. */
 const IS_MAC = !web && navigator.userAgent.includes("Mac");
-const REVEAL_ICON: IconName = IS_MAC ? "finder" : web ? "file" : "folder";
+const REVEAL_ICON: IconName = IS_MAC ? "finder" : web ? "file" : androidFiles ? "download" : "folder";
 function revealLabel(t: T): string {
   if (web) return t.showPath;
+  if (androidFiles) return msg().androidFiles.export;
   if (IS_MAC) return t.showFinder;
   return navigator.userAgent.includes("Windows") ? t.showExplorer : t.showFolder;
 }
@@ -212,7 +215,7 @@ const JobCard = memo(function JobCard(props: {
     try {
       await api.reveal(job.id);
     } catch (e) {
-      setActionError(errorText(e));
+      setActionError(androidFiles ? androidFileError(e) : errorText(e));
     }
   };
 

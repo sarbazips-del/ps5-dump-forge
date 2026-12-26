@@ -212,7 +212,7 @@ export function Transfer(props: {
   const installer =
     platform === "ps5"
       ? { peer: null, name: state?.device.name ?? m.connect.thisDevice }
-      : platform === "host" && up && device?.ps5
+      : (platform === "host" || platform === "android") && up && device?.ps5
         ? { peer: { keyId: device.ps5, name: device.name }, name: device.name }
         : null;
   const pkgsOf = (paths: string[]): DirEntry[] | null => {
