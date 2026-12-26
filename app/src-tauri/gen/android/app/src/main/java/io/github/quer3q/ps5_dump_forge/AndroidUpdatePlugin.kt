@@ -146,7 +146,7 @@ class AndroidUpdatePlugin(private val host: Activity) : Plugin(host) {
 
     @Command fun download(invoke: Invoke) {
         val request = try { args(invoke) } catch (e: Exception) { reject(invoke, e); return }
-        if (!active.compareAndSet(false, true)) { invoke.reject("busy", "invalid", null, null); return }
+        if (!active.compareAndSet(false, true)) { reject(invoke, UpdateFailure("busy")); return }
         cancelled.set(false); done.set(0); total.set(request.third)
         executor.execute {
             var failure: Exception? = null

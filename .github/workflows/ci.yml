@@ -166,8 +166,23 @@ jobs:
             exit "$status"
           fi
       - name: Android JVM policy tests
-        if: success() || steps.apk.outcome == 'failure'
-        run: app/src-tauri/gen/android/gradlew -p app/src-tauri/gen/android :app:testUniversalDebugUnitTest
+        if: success() || (steps.apk.outcome == 'failure' && hashFiles('app/src-tauri/gen/android/tauri.settings.gradle') != '')
+        run: |
+          if app/src-tauri/gen/android/gradlew -p app/src-tauri/gen/android :app:testUniversalDebugUnitTest > /tmp/forge-android-tests.log 2>&1; then
+            cat /tmp/forge-android-tests.log
+          else
+            status=$?
+            cat /tmp/forge-android-tests.log
+            diagnostics=$(grep -i -A4 -B2 -E 'error|failed|failure|exception|what went wrong|could not|not found|^e:' /tmp/forge-android-tests.log | tail -60 || true)
+            if [[ -z $diagnostics ]]; then diagnostics=$(tail -40 /tmp/forge-android-tests.log); fi
+            if [[ -n $diagnostics ]]; then
+              diagnostics=${diagnostics//'%'/'%25'}
+              diagnostics=${diagnostics//$'\r'/'%0D'}
+              diagnostics=${diagnostics//$'\n'/'%0A'}
+              echo "::error::$diagnostics"
+            fi
+            exit "$status"
+          fi
 
   smoke:
     name: end-to-end (two Forges)
@@ -190,7 +205,27 @@ jobs:
       - working-directory: app
         run: npm ci && npm run build:http
       - run: cargo build --release --locked -p ps5-dump-forge-cli
-      - run: tests/scripts/dry-run.sh
+      - name: Two-Forge smoke
+        run: |
+          mkdir -p "$RUNNER_TEMP/forge-smoke"
+          if DRY_RUN_DIR="$RUNNER_TEMP/forge-smoke" tests/scripts/dry-run.sh > /tmp/forge-smoke.log 2>&1; then
+            cat /tmp/forge-smoke.log
+          else
+            status=$?
+            cat /tmp/forge-smoke.log
+            for log in "$RUNNER_TEMP/forge-smoke/a.log" "$RUNNER_TEMP/forge-smoke/b.log"; do
+              if [[ -f $log ]]; then tail -35 "$log"; fi
+            done
+            diagnostics=$(grep -i -A3 -B1 -E 'fail|smoke:|error|exited|port .* in use|not found|could not' /tmp/forge-smoke.log | tail -60 || true)
+            if [[ -z $diagnostics ]]; then diagnostics=$(tail -40 /tmp/forge-smoke.log); fi
+            if [[ -n $diagnostics ]]; then
+              diagnostics=${diagnostics//'%'/'%25'}
+              diagnostics=${diagnostics//$'\r'/'%0D'}
+              diagnostics=${diagnostics//$'\n'/'%0A'}
+              echo "::error::$diagnostics"
+            fi
+            exit "$status"
+          fi
 
   fsck:
     # Independent checks: the writers' own read-back can share their bugs,
