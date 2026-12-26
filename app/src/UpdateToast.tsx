@@ -41,7 +41,11 @@ export function UpdateToast(props: { onShow: (shown: boolean) => void }) {
   useEffect(() => {
     const onManual = (e: Event) => {
       const version = (e as CustomEvent<string>).detail;
-      if (typeof version === "string") { manual.current = true; setVersion(version); setState({ step: "offer" }); }
+      if (typeof version === "string") {
+        // Settings can finish before the automatic target lookup; this event is Android-only.
+        android = true; installs = true; reloads = false;
+        manual.current = true; setVersion(version); setState({ step: "offer" });
+      }
     };
     window.addEventListener("forge-android-update", onManual);
     return () => window.removeEventListener("forge-android-update", onManual);

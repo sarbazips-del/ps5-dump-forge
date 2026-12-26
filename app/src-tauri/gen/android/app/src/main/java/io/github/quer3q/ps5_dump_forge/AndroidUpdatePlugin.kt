@@ -23,7 +23,6 @@ import java.net.SocketTimeoutException
 import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.ZipFile
 
@@ -31,12 +30,24 @@ import java.util.zip.ZipFile
 class AndroidUpdatePlugin(private val host: Activity) : Plugin(host) {
     private val executor = Executors.newSingleThreadExecutor()
     private val checksumExecutor = Executors.newSingleThreadExecutor()
-    private val active = AtomicBoolean(false)
-    private val cancelled = AtomicBoolean(false)
     private val done = AtomicLong(0)
     private val total = AtomicLong(0)
     private val lock = Any()
-    @Volatile private var connection: HttpURLConnection? = null
+    private var operation: UpdateOperation? = null
+
+    private fun begin(kind: UpdateKind, size: Long = 0): UpdateOperation? = synchronized(lock) {
+        if (operation != null) return@synchronized null
+        val next = UpdateOperation(kind)
+        operation = next
+        if (kind == UpdateKind.DOWNLOAD) { done.set(0); total.set(size) }
+        next
+    }
+
+    private fun finish(current: UpdateOperation) = synchronized(lock) {
+        if (operation === current) operation = null
+    }
+
+    private fun check(current: UpdateOperation) { current.check() }
 
     private fun reject(invoke: Invoke, e: Exception) {
         val code = (e as? UpdateFailure)?.code ?: when (e) {
@@ -87,12 +98,19 @@ class AndroidUpdatePlugin(private val host: Activity) : Plugin(host) {
     @Command fun info(invoke: Invoke) { try { invoke.resolve(info()) } catch (e: Exception) { reject(invoke, e) } }
 
     @Command fun cancel(invoke: Invoke) {
-        if (active.get()) { cancelled.set(true); connection?.disconnect() }
+        val current = synchronized(lock) {
+            operation?.takeIf { it.kind == UpdateKind.DOWNLOAD }?.also { it.cancel() }
+        }
+        if (current != null) {
+            val connection = synchronized(lock) { current.connection }
+            connection?.disconnect()
+        }
         invoke.resolve()
     }
 
     @Command fun status(invoke: Invoke) {
-        invoke.resolve(JSObject().put("done", done.get()).put("total", total.get()).put("active", active.get()))
+        val active = synchronized(lock) { operation?.kind == UpdateKind.DOWNLOAD }
+        invoke.resolve(JSObject().put("done", done.get()).put("total", total.get()).put("active", active))
     }
 
     @Command fun checksum(invoke: Invoke) {
@@ -146,55 +164,59 @@ class AndroidUpdatePlugin(private val host: Activity) : Plugin(host) {
 
     @Command fun download(invoke: Invoke) {
         val request = try { args(invoke) } catch (e: Exception) { reject(invoke, e); return }
-        if (!active.compareAndSet(false, true)) { reject(invoke, UpdateFailure("busy")); return }
-        cancelled.set(false); done.set(0); total.set(request.third)
-        executor.execute {
-            var failure: Exception? = null
-            try {
-                val (version, sum, size) = request
-                checkArm64()
-                val old = installed()
-                AndroidUpdatePolicy.candidate(old.first, old.second, version, sum, size)
-                val dir = directory()
-                val target = AndroidUpdatePolicy.path(dir, version)
-                synchronized(lock) { purge(dir, target) }
-                if (cancelled.get()) throw UpdateFailure("cancelled")
-                if (!AndroidUpdatePolicy.privateFile(target, dir)) { target.delete(); throw UpdateFailure("invalid") }
-                var cached = false
-                if (target.isFile) {
-                    try { verify(target, version, old, sum, size); cached = true }
-                    catch (_: Exception) { if (cancelled.get()) throw UpdateFailure("cancelled"); if (target.exists()) target.delete() }
-                }
-                if (cached) {
-                    if (cancelled.get()) throw UpdateFailure("cancelled")
-                    done.set(size)
-                } else {
-                    val tmp = File.createTempFile("forge-", ".part", dir)
-                    tmp.setReadable(true, true); tmp.setWritable(true, true); tmp.setExecutable(false, false)
-                    try {
-                        val digest = fetch(version, size, tmp)
-                        if (!digest.equals(sum, ignoreCase = true)) throw UpdateFailure("checksum")
-                        verify(tmp, version, old, sum, size)
-                        synchronized(lock) {
-                            if (cancelled.get()) throw UpdateFailure("cancelled")
+        val current = begin(UpdateKind.DOWNLOAD, request.third) ?: run { reject(invoke, UpdateFailure("busy")); return }
+        try {
+            executor.execute {
+                var failure: Exception? = null
+                try {
+                    val (version, sum, size) = request
+                    check(current)
+                    checkArm64()
+                    val old = installed()
+                    AndroidUpdatePolicy.candidate(old.first, old.second, version, sum, size)
+                    val dir = directory()
+                    val target = AndroidUpdatePolicy.path(dir, version)
+                    purge(dir, target)
+                    check(current)
+                    if (!AndroidUpdatePolicy.privateFile(target, dir)) { target.delete(); throw UpdateFailure("invalid") }
+                    var cached = false
+                    if (target.isFile) {
+                        try { verify(target, version, old, sum, size, current); cached = true }
+                        catch (_: Exception) { check(current); if (target.exists()) target.delete() }
+                    }
+                    if (cached) {
+                        check(current)
+                        done.set(size)
+                    } else {
+                        val tmp = File.createTempFile("forge-", ".part", dir)
+                        tmp.setReadable(true, true); tmp.setWritable(true, true); tmp.setExecutable(false, false)
+                        try {
+                            val digest = fetch(current, version, size, tmp)
+                            if (!digest.equals(sum, ignoreCase = true)) throw UpdateFailure("checksum")
+                            verify(tmp, version, old, sum, size, current)
+                            check(current)
                             if (target.exists() && !target.delete()) throw UpdateFailure("unsupported")
                             if (!tmp.renameTo(target)) throw UpdateFailure("unsupported")
                             target.setReadable(true, true); target.setWritable(true, true); target.setExecutable(false, false)
-                        }
-                    } finally { if (tmp.exists()) tmp.delete() }
-                }
-            } catch (e: Exception) { failure = if (cancelled.get()) UpdateFailure("cancelled") else e }
-            finally { active.set(false); connection = null }
-            if (failure != null) reject(invoke, failure!!) else invoke.resolve()
-        }
+                        } finally { if (tmp.exists()) tmp.delete() }
+                    }
+                } catch (e: Exception) { failure = if (current.isCancelled()) UpdateFailure("cancelled") else e }
+                finally { finish(current) }
+                if (failure != null) reject(invoke, failure!!) else invoke.resolve()
+            }
+        } catch (e: Exception) { finish(current); reject(invoke, e) }
     }
 
-    private fun fetch(version: String, expected: Long, tmp: File): String {
+    private fun fetch(operation: UpdateOperation, version: String, expected: Long, tmp: File): String {
         var uri = URI(AndroidUpdatePolicy.url(version))
         var redirects = 0
         while (true) {
+            check(operation)
             val current = uri.toURL().openConnection() as HttpURLConnection
-            connection = current
+            synchronized(lock) {
+                if (operation.isCancelled()) { current.disconnect(); throw UpdateFailure("cancelled") }
+                operation.connection = current
+            }
             current.instanceFollowRedirects = false
             current.connectTimeout = 15_000
             current.readTimeout = 15_000
@@ -202,6 +224,7 @@ class AndroidUpdatePlugin(private val host: Activity) : Plugin(host) {
             current.setRequestProperty("User-Agent", "PS5-Dump-Forge-Android")
             try {
                 val status = current.responseCode
+                check(operation)
                 if (status in listOf(301, 302, 303, 307, 308)) {
                     if (++redirects > 5) throw UpdateFailure("invalid")
                     val next = AndroidUpdatePolicy.safeRedirect(uri, current.getHeaderField("Location")) ?: throw UpdateFailure("invalid")
@@ -219,7 +242,7 @@ class AndroidUpdatePlugin(private val host: Activity) : Plugin(host) {
                         val buf = ByteArray(64 * 1024)
                         var total = 0L
                         while (true) {
-                            if (cancelled.get()) throw UpdateFailure("cancelled")
+                            check(operation)
                             val n = input.read(buf)
                             if (n < 0) break
                             total += n
@@ -229,8 +252,12 @@ class AndroidUpdatePlugin(private val host: Activity) : Plugin(host) {
                         if (total != expected) throw UpdateFailure("invalid")
                     }
                 }
+                check(operation)
                 return md.digest().joinToString("") { "%02x".format(it) }
-            } finally { current.disconnect(); if (connection === current) connection = null }
+            } finally {
+                current.disconnect()
+                synchronized(lock) { if (operation.connection === current) operation.connection = null }
+            }
         }
     }
 
@@ -250,11 +277,14 @@ class AndroidUpdatePlugin(private val host: Activity) : Plugin(host) {
         MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
-    private fun verify(file: File, version: String, installed: Pair<String, Long>, checksum: String, size: Long) {
-        if (file.length() != size || AndroidUpdatePolicy.digest(file.inputStream()) != checksum.lowercase()) throw UpdateFailure("checksum")
+    private fun verify(file: File, version: String, installed: Pair<String, Long>, checksum: String, size: Long, operation: UpdateOperation) {
+        check(operation)
+        if (file.length() != size || AndroidUpdatePolicy.digest(file.inputStream()) { check(operation) } != checksum.lowercase()) throw UpdateFailure("checksum")
+        check(operation)
         AndroidUpdatePolicy.candidate(installed.first, installed.second, version, checksum, size)
         val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES.toLong() else @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES.toLong()
         val apk = packageInfo(file, flags) ?: throw UpdateFailure("package")
+        check(operation)
         val code = if (Build.VERSION.SDK_INT >= 28) apk.longVersionCode else @Suppress("DEPRECATION") apk.versionCode.toLong()
         val application = apk.applicationInfo ?: throw UpdateFailure("package")
         if (!AndroidUpdatePolicy.metadata(apk.packageName, apk.versionName, code, version, application.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0, apk.splitNames?.isNotEmpty() == true) || code <= installed.second) throw UpdateFailure("package")
@@ -269,26 +299,37 @@ class AndroidUpdatePlugin(private val host: Activity) : Plugin(host) {
     }
 
     @Command fun install(invoke: Invoke) {
+        val request = try { args(invoke) } catch (e: Exception) { reject(invoke, e); return }
+        val current = begin(UpdateKind.INSTALL) ?: run { reject(invoke, UpdateFailure("busy")); return }
         try {
-            val (version, sum, size) = args(invoke)
-            checkArm64()
-            val installed = installed()
-            val dir = directory()
-            val file = AndroidUpdatePolicy.path(dir, version)
-            if (!file.isFile || !AndroidUpdatePolicy.privateFile(file, dir)) throw UpdateFailure("invalid")
-            synchronized(lock) { verify(file, version, installed, sum, size) }
-            val uri = FileProvider.getUriForFile(host, "${host.packageName}.fileprovider", file)
-            if (Build.VERSION.SDK_INT >= 26 && !host.packageManager.canRequestPackageInstalls()) {
-                val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${host.packageName}"))
-                settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                host.startActivity(settings)
-                throw UpdateFailure("permission")
+            executor.execute {
+                try {
+                    val (version, sum, size) = request
+                    checkArm64()
+                    val installed = installed()
+                    val dir = directory()
+                    val file = AndroidUpdatePolicy.path(dir, version)
+                    if (!file.isFile || !AndroidUpdatePolicy.privateFile(file, dir)) throw UpdateFailure("invalid")
+                    verify(file, version, installed, sum, size, current)
+                    val uri = FileProvider.getUriForFile(host, "${host.packageName}.fileprovider", file)
+                    host.runOnUiThread {
+                        try {
+                            if (Build.VERSION.SDK_INT >= 26 && !host.packageManager.canRequestPackageInstalls()) {
+                                val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${host.packageName}"))
+                                settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                host.startActivity(settings)
+                                throw UpdateFailure("permission")
+                            }
+                            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            intent.clipData = android.content.ClipData.newRawUri("APK", uri)
+                            host.startActivity(intent)
+                            invoke.resolve()
+                        } catch (e: Exception) { reject(invoke, e) }
+                        finally { finish(current) }
+                    }
+                } catch (e: Exception) { finish(current); reject(invoke, e) }
             }
-            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            intent.clipData = android.content.ClipData.newRawUri("APK", uri)
-            host.startActivity(intent)
-            invoke.resolve()
-        } catch (e: Exception) { reject(invoke, e) }
+        } catch (e: Exception) { finish(current); reject(invoke, e) }
     }
 }

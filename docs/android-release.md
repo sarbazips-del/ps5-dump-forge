@@ -52,7 +52,7 @@ scripts/release-android.sh
 app/src-tauri/gen/android/gradlew -p app/src-tauri/gen/android :app:testUniversalReleaseUnitTest
 ```
 
-The `--test-version` flag only exercises naming/version resolution; it does not change the main version or create a tag. The local script builds and verifies artifacts; it never creates a tag, Release or upload. The workflow's publish step requires all existing platform jobs and `android`, verifies exact asset names and checksums, and writes a draft only for a real stable tag push. No older Release is edited.
+The `--test-version` flag only exercises naming/version resolution; it does not change the main version or create a tag. The local script builds and verifies artifacts; it never creates a tag, Release or upload. The workflow's publish step requires all existing platform jobs and `android`, verifies exact asset names and checksums, and writes a draft only for a real stable tag push whose commit is reachable from `main`. No older Release is edited.
 
 ## In-app update safety
 

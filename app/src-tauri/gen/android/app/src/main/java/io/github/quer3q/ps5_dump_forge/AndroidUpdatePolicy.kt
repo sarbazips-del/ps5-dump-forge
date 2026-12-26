@@ -2,9 +2,21 @@ package io.github.quer3q.ps5_dump_forge
 
 import java.io.File
 import java.io.InputStream
+import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal enum class UpdateKind { DOWNLOAD, INSTALL }
+
+internal class UpdateOperation(val kind: UpdateKind) {
+    private val cancelled = AtomicBoolean(false)
+    var connection: HttpURLConnection? = null
+    fun cancel() { cancelled.set(true) }
+    fun isCancelled(): Boolean = cancelled.get()
+    fun check() { if (isCancelled()) throw UpdateFailure("cancelled") }
+}
 
 internal object AndroidUpdatePolicy {
     const val APPLICATION_ID = "io.github.quer3q.ps5_dump_forge"
@@ -49,10 +61,10 @@ internal object AndroidUpdatePolicy {
         return next
     }
 
-    fun digest(stream: InputStream): String = stream.use { input ->
+    fun digest(stream: InputStream, check: () -> Unit = {}): String = stream.use { input ->
         val md = MessageDigest.getInstance("SHA-256")
         val buf = ByteArray(64 * 1024)
-        while (true) { val read = input.read(buf); if (read < 0) break; md.update(buf, 0, read) }
+        while (true) { check(); val read = input.read(buf); if (read < 0) break; md.update(buf, 0, read) }
         md.digest().joinToString("") { "%02x".format(it) }
     }
 

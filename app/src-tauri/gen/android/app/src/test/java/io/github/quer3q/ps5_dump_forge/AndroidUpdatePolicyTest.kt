@@ -60,6 +60,22 @@ class AndroidUpdatePolicyTest {
         assertFalse(AndroidUpdatePolicy.arm64Only(listOf("lib/arm64-v8a/libextra.so")))
     }
 
+    @Test fun cancellationBelongsToOneOperationAndStopsHashing() {
+        val old = UpdateOperation(UpdateKind.DOWNLOAD)
+        val next = UpdateOperation(UpdateKind.DOWNLOAD)
+        old.cancel()
+        assertTrue(old.isCancelled())
+        assertFalse(next.isCancelled())
+        failure("cancelled") { old.check() }
+        next.check()
+        var reads = 0
+        val stream = object : ByteArrayInputStream(ByteArray(128 * 1024)) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int { reads++; return super.read(b, off, len) }
+        }
+        failure("cancelled") { AndroidUpdatePolicy.digest(stream) { if (reads == 1) old.check() } }
+        assertEquals(1, reads)
+    }
+
     @Test fun cachePathsStayPrivate() {
         val cache = Files.createTempDirectory("forge-cache").toFile()
         val dir = File(cache, "updates").apply { mkdir() }
