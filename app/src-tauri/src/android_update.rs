@@ -1,5 +1,7 @@
 //! Android-only bridge to the Kotlin update/installer plugin. The desktop/PS5 transports never use it.
 use tauri::AppHandle;
+#[cfg(target_os = "android")]
+use tauri::Manager;
 
 #[cfg(target_os = "android")]
 struct Native(tauri::plugin::PluginHandle<tauri::Wry>);
@@ -24,7 +26,6 @@ async fn call(
     command: &str,
     payload: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    use tauri::Manager;
     let native = app.try_state::<Native>().ok_or("unsupported")?;
     native
         .0
