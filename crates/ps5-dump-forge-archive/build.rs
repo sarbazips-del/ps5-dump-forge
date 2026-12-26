@@ -8,6 +8,10 @@ fn main() {
     // UnRAR's Windows code needs advapi32, which unrar_sys doesn't link; MSVC fails without it.
     if var("CARGO_CFG_TARGET_OS") == "windows" {
         println!("cargo:rustc-link-lib=advapi32");
+    } else if var("CARGO_CFG_TARGET_OS") == "android" {
+        // unrar_sys explicitly disables C++ runtime linking. The NDK's static libc++ also
+        // avoids requiring a separate libc++_shared.so in the APK (one Rust shared library).
+        println!("cargo:rustc-link-lib=static=c++_static");
     }
     let w = if var("CARGO_CFG_TARGET_OS") == "windows" || var("CARGO_CFG_TARGET_ENV") == "ps5" {
         2
