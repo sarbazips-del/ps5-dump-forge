@@ -364,10 +364,21 @@ async function refused(what, re, fn) {
   ok(re.test(r.error), `${what}: "${r.error}" doesn't match ${re}`);
 }
 
-test('refusals: peer edits, deletes, a .pkg source, taken names, escapes', async () => {
+test('refusals and peer storage: edits, a .pkg source, taken names, escapes; move and delete', async () => {
   const img = fB(bPath('game.ffpkg'));
   await refused('edit a peer image', /peer|another device|edit/i, () => start(A, request({ source: img, format: 'ffpkg', edits: [{ op: 'delete', path: 'data/big.bin' }] })));
-  await refused('delete on a peer', /./, () => call(A, 'delete_path', { path: img }));
+  const disposable = path.join(ctx.aRun, 'peer-delete.txt');
+  fs.writeFileSync(disposable, 'a disposable peer file\n');
+  await run(A, transfer([disposable], fB(bPath('in'))));
+  const parent = bPath('in'), from = `${parent}/peer-delete.txt`, to = `${parent}/peer-moved.txt`;
+  const names = async () => (await call(B, 'list_dir', { path: parent })).entries.map((e) => e.name);
+  ok((await names()).includes('peer-delete.txt'), 'the disposable file did not reach the peer');
+  await call(A, 'move_path', { from: fB(from), to: fB(to), replace: false });
+  const moved = await names();
+  ok(!moved.includes('peer-delete.txt') && moved.includes('peer-moved.txt'), 'the peer move did not rename the file');
+  await call(A, 'delete_path', { path: fB(to) });
+  ok(!(await names()).includes('peer-moved.txt'), 'the peer delete did not remove the file');
+  await refused('delete the peer share root', /shared folder|root/i, () => call(A, 'delete_path', { path: fB(ctx.bShare) }));
   await refused('.pkg source on a peer', /copy it to this device/i, () => start(A, request({ source: fB(bPath('game.pkg')), format: 'folder', output: path.join(ctx.aRun, 'out/x') })));
   await refused('transfer onto a taken name', /exists/i, () => start(A, transfer([ctx.game], fB(bPath('in')))));
   await refused('a path out of the share root', /./, () => call(A, 'list_dir', { path: `flink://${ctx.keyB}/../../..` }));
