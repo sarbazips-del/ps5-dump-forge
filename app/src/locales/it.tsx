@@ -764,6 +764,14 @@ const it: Messages = {
   },
   // UpdateToast.tsx
   update: {
+    androidInstalling: undefined,
+    androidStage: undefined,
+    androidSettings: undefined,
+    androidHint: undefined,
+    androidCheck: undefined,
+    androidCurrent: undefined,
+    androidCancel: undefined,
+    androidErrors: undefined,
     available: (v) => `v${v} è disponibile`,
     update: "Aggiorna",
     later: "Più tardi",

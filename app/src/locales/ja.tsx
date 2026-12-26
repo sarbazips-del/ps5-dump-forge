@@ -738,6 +738,14 @@ const ja: Messages = {
   },
   // UpdateToast.tsx
   update: {
+    androidInstalling: undefined,
+    androidStage: undefined,
+    androidSettings: undefined,
+    androidHint: undefined,
+    androidCheck: undefined,
+    androidCurrent: undefined,
+    androidCancel: undefined,
+    androidErrors: undefined,
     available: (v) => `v${v} が利用可能です`,
     update: "アップデート",
     later: "後で",

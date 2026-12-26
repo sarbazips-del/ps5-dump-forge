@@ -2,7 +2,7 @@
 
 <p align="center" dir="ltr"><a href="README.md">English</a> | <a href="README.ru.md">Русский</a> | <a href="README.zh.md">简体中文</a> | <a href="README.fa.md">فارسی</a></p>
 
-PS5 Dump Forge runs on PS5, Windows, macOS and Linux. It converts and edits games in every format: folders, `exfat`,
+PS5 Dump Forge runs on PS5, Windows, macOS, Linux and Android ARM64. It converts and edits games in every format: folders, `exfat`,
 `ffpkg`, `ffpfs`, `ffpfsc` and `FPKG` (`.pkg`) packages. It also reads games straight from `zip`, `7z` and `rar`
 archives, and packs a game's assets into `zstd` and `LZ4` packs.
 
@@ -15,6 +15,7 @@ in 12 languages.
 | **macOS** | 11 or later, Apple Silicon or Intel (a `.dmg` for each) | App + CLI |
 | **Windows** | 10 or 11 on x86-64, 11 on arm64 | App + CLI |
 | **Linux** | x86-64 or arm64, glibc 2.35+ (e.g. Ubuntu 22.04+) | App (`.AppImage`, no install) + static CLI |
+| **Android** | Android 7.0+ (API 24), `arm64-v8a` only | Signed app (`.apk`), on the same main Release |
 
 ## Features
 
@@ -106,13 +107,19 @@ other ELF file from the computer the same way. Both need an ELF loader that list
 ## Download and run
 
 Every download on the Releases page is one file, no archive: the app for your system and arch (arm64 or
-x86-64), or the bare command-line tool `ps5-dump-forge-cli-<version>-<os>-<arch>`. There is nothing to install.
+x86-64), or the bare command-line tool `ps5-dump-forge-cli-<version>-<os>-<arch>`. The desktop app and CLI need no installation; Android uses its installer.
 Besides the files you ask for, the app writes only its WebView data and Connect's data (this device's key and the
 saved devices).
 
 At every start the app and the console's page check GitHub for a newer release and offer it. **Update** replaces
 the desktop app in place and restarts it (in a folder it can't write to, it opens the download in the browser
 instead). On the PS5 it downloads the new payload and hands it to the ELF loader.
+
+### Android ARM64 (Android 7.0+, API 24)
+
+Download `ps5-dump-forge-<version>-android-arm64-v8a.apk` and its `ps5-dump-forge-<version>-android-arm64-v8a.apk.sha256` sidecar directly from the [main Releases](https://github.com/sarbazips-del/ps5-dump-forge/releases). They share the main `vX.Y.Z` tag and commit; the raw, signed APK is not an AAB or ZIP wrapper. For example, `v0.8.0` uses `ps5-dump-forge-0.8.0-android-arm64-v8a.apk` and Android `versionName` `0.8.0` (`versionCode` `8000`). Android updates check this fork; existing desktop and PS5 update sources are unchanged.
+
+In **Settings → Android updates → Check for updates**, or when the app offers an update at startup, choose **Update**. The app downloads privately, verifies SHA-256, package ID, version, ARM64 and the installed signing certificate, then opens Android's installer. You must confirm there; if prompted, allow installation from this app and retry. The app never silently installs or downgrades. An APK from a different signing certificate cannot update an existing install; uninstalling would remove the app's private data. [Release and signing instructions (English)](docs/android-release.md) · [Release guide (Persian)](docs/android-release.fa.md).
 
 ### PS5 (jailbroken, with an ELF loader)
 

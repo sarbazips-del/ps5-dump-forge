@@ -791,6 +791,14 @@ const ru: Messages = {
   },
   // UpdateToast.tsx
   update: {
+    androidInstalling: undefined,
+    androidStage: undefined,
+    androidSettings: undefined,
+    androidHint: undefined,
+    androidCheck: undefined,
+    androidCurrent: undefined,
+    androidCancel: undefined,
+    androidErrors: undefined,
     available: (v) => `Доступна версия v${v}`,
     update: "Обновить",
     later: "Позже",

@@ -875,6 +875,14 @@ const ar: Messages = {
   },
   // UpdateToast.tsx
   update: {
+    androidInstalling: undefined,
+    androidStage: undefined,
+    androidSettings: undefined,
+    androidHint: undefined,
+    androidCheck: undefined,
+    androidCurrent: undefined,
+    androidCancel: undefined,
+    androidErrors: undefined,
     available: (v) => `يتوفر ${iso(`v${v}`)}`,
     update: "تحديث",
     later: "لاحقًا",

@@ -3,6 +3,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { api, jobNotifications, pick, runtimePlatform } from "./api";
+import { transport } from "forge-transport";
+import { AndroidUpdateError } from "./android-update";
+import english from "./locales/en";
 import { CardHead } from "./common";
 import { getChoice, type Lang, LANGS, setLang, useMessages } from "./i18n";
 import type { Messages } from "./locales/en";
@@ -105,6 +108,7 @@ export function Settings(props: { shown: boolean }) {
       <OutputCard />
 
       <NotificationGroup shown={props.shown} />
+      <AndroidUpdates />
 
       <section className="card settings-group" aria-labelledby="s-advanced">
         <CardHead icon="scale" title={S.advanced} id="s-advanced" />
@@ -166,6 +170,25 @@ export function Settings(props: { shown: boolean }) {
       </section>
     </div>
   );
+}
+
+function AndroidUpdates() {
+  const t = useMessages().update;
+  const [android, setAndroid] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => { let live = true; api.updateTarget().then((v) => { if (live) setAndroid(v?.platform === "android"); }).catch(() => {}); return () => { live = false; }; }, []);
+  if (!android) return null;
+  const check = async () => {
+    setChecking(true); setMessage("");
+    try {
+      const v = await transport.discoverAndroidUpdate?.();
+      if (v) window.dispatchEvent(new CustomEvent("forge-android-update", { detail: v }));
+      else setMessage(t.androidCurrent ?? english.update.androidCurrent ?? "");
+    } catch (e) { setMessage(e instanceof AndroidUpdateError ? (t.androidErrors ?? english.update.androidErrors)?.[e.code] ?? e.code : String(e)); }
+    finally { setChecking(false); }
+  };
+  return <section className="card settings-group"><CardHead icon="download" title={t.androidSettings ?? english.update.androidSettings ?? ""} /><div className="settings-row"><div className="settings-text"><span className="muted hint">{t.androidHint ?? english.update.androidHint}</span>{message && <span className="muted" role="status">{message}</span>}</div><button className="small" disabled={checking} onClick={() => void check()}>{checking ? t.updating : t.androidCheck ?? english.update.androidCheck}</button></div></section>;
 }
 
 /** Build's default output folder: empty keeps the folder of the game opened. */

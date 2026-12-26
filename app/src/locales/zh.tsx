@@ -716,6 +716,14 @@ const zh: Messages = {
   },
   // UpdateToast.tsx
   update: {
+    androidInstalling: undefined,
+    androidStage: undefined,
+    androidSettings: undefined,
+    androidHint: undefined,
+    androidCheck: undefined,
+    androidCurrent: undefined,
+    androidCancel: undefined,
+    androidErrors: undefined,
     available: (v) => `v${v} 现已推出`,
     update: "更新",
     later: "稍后",

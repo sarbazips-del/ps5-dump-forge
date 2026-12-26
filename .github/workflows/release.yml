@@ -1,6 +1,6 @@
 name: Release
 
-# A `v*` tag builds the macOS, Windows, Linux and PS5 releases and creates a *draft* GitHub Release
+# A `v*` tag builds the macOS, Windows, Linux, PS5 and Android ARM64 releases and creates a *draft* GitHub Release
 # of single files, no archives: per desktop platform and arch (macOS, Windows and Linux; arm64 and
 # x86-64) the app (a .dmg, an .exe, an .AppImage) and the bare ps5-dump-forge CLI (on Linux static,
 # musl), the PS5 payload (one plain .elf), SHA256SUMS, payloads.json (the payload's catalog for
@@ -196,9 +196,111 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  android:
+    name: android (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      stable: ${{ steps.version.outputs.stable }}
+      apk: ${{ steps.version.outputs.apk }}
+      checksum: ${{ steps.version.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          packages: 'platform-tools platforms;android-37 build-tools;37.0.0 ndk;29.0.13846066'
+      - name: Pinned Rust and Android ARM64 target
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add aarch64-linux-android
+          rustc -Vv
+      - name: Main version and Android package naming
+        id: version
+        run: |
+          scripts/check-versions.sh
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            node scripts/android-release-version.mjs --tag "$GITHUB_REF_NAME" --github-output "$GITHUB_OUTPUT"
+          else
+            node scripts/android-release-version.mjs --github-output "$GITHUB_OUTPUT"
+          fi
+      - name: Android updater and existing platform selector tests
+        run: node app/scripts/check-android-update.mjs && node app/scripts/check-update.mjs
+      - name: Android Release history and monotonic versionCode
+        id: history
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ANDROID_MIN_VERSION_CODE: ${{ vars.ANDROID_MIN_VERSION_CODE }}
+        run: |
+          commit=$(git rev-parse "$GITHUB_REF_NAME^{commit}")
+          test "$commit" = "$(git rev-parse HEAD)"
+          node scripts/android-release-history.mjs --tag "$GITHUB_REF_NAME" --version "${{ steps.version.outputs.version }}" --commit "$commit" --github-output "$GITHUB_OUTPUT"
+      - name: Validate existing persistent signing configuration
+        env:
+          ANDROID_SIGNING_KEYSTORE_BASE64: ${{ secrets.ANDROID_SIGNING_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          ANDROID_KEYSTORE_TYPE: ${{ vars.ANDROID_KEYSTORE_TYPE || 'JKS' }}
+        run: |
+          if [[ -z "$ANDROID_SIGNING_KEYSTORE_BASE64" || -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_KEYSTORE_PASSWORD" || -z "$ANDROID_KEY_PASSWORD" || -z "$ANDROID_SIGNING_CERT_SHA256" ]]; then
+            echo '::error::Persistent Android signing secrets and the public certificate fingerprint are required; no debug or ephemeral key is used.'; exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/forge-signing"
+          chmod 700 "$RUNNER_TEMP/forge-signing"
+          printf '%s' "$ANDROID_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/forge-signing/release.jks"
+          chmod 600 "$RUNNER_TEMP/forge-signing/release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/forge-signing/release.jks" >> "$GITHUB_ENV"
+          echo "ANDROID_REQUIRE_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
+          echo "ANDROID_KEYSTORE_TYPE=${ANDROID_KEYSTORE_TYPE:-JKS}" >> "$GITHUB_ENV"
+      - name: Verify the previous published Android signer and versionCode
+        if: github.event_name == 'push' && github.ref_type == 'tag' && steps.history.outputs.previous_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          PREVIOUS_TAG: ${{ steps.history.outputs.previous_tag }}
+          PREVIOUS_APK: ${{ steps.history.outputs.previous_apk }}
+          PREVIOUS_CODE: ${{ steps.history.outputs.previous_code }}
+        run: scripts/check-android-history.sh
+      - name: Build and verify signed Android ARM64 Release APK
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          ANDROID_KEYSTORE_TYPE: ${{ vars.ANDROID_KEYSTORE_TYPE || 'JKS' }}
+        run: scripts/release-android.sh
+      - name: Android JVM policy tests
+        run: app/src-tauri/gen/android/gradlew -p app/src-tauri/gen/android :app:testUniversalReleaseUnitTest
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-android
+          path: |
+            dist/*.apk
+            dist/*.apk.sha256
+          if-no-files-found: error
+          retention-days: 3
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/forge-signing/release.jks"
+
   publish:
-    # One array entry per platform job (the windows and linux matrix legs all upload release-* artifacts).
-    needs: [macos, windows, linux, linux-musl, ps5]
+    # Android is required alongside all existing platforms; there is no Android-only tag/release.
+    needs: [macos, windows, linux, linux-musl, ps5, android]
     # Only a real tag push creates the draft; a workflow_dispatch run stays a dry run.
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
@@ -221,7 +323,7 @@ jobs:
           cd dist
           rm -f SHA256SUMS
           # merge-multiple lets a mislabelled leg overwrite another's file, or a leg go missing:
-          # require exactly the thirteen binaries of this tag before checksumming.
+          # require exactly the fourteen binaries and Android's separate checksum of this tag.
           ver=${GITHUB_REF_NAME#v}
           {
             for a in arm64 x86-64; do
@@ -233,9 +335,13 @@ jobs:
               echo "ps5-dump-forge-cli-$ver-linux-$a"
             done
             echo "ps5-dump-forge-$ver-ps5.elf"
+            echo "ps5-dump-forge-$ver-android-arm64-v8a.apk"
+            echo "ps5-dump-forge-$ver-android-arm64-v8a.apk.sha256"
           } | LC_ALL=C sort > ../expected.txt
           printf '%s\n' * | LC_ALL=C sort | diff ../expected.txt - || { echo "::error::dist/ does not hold exactly the expected files"; exit 1; }
-          sha256sum -- * > SHA256SUMS
+          test -s "ps5-dump-forge-$ver-android-arm64-v8a.apk"
+          sha256sum --check "ps5-dump-forge-$ver-android-arm64-v8a.apk.sha256"
+          grep -v '\.apk\.sha256$' ../expected.txt | xargs sha256sum -- > SHA256SUMS
           cat SHA256SUMS
       # The catalog for ps5-payload-manager: this release's .elf and its SHA-256. It is written
       # after SHA256SUMS and the check above, so neither lists it (it is not a binary).
@@ -257,13 +363,15 @@ jobs:
             echo
             echo "Linux (glibc 2.35 or later, e.g. Ubuntu 22.04 or newer): chmod +x the .AppImage and run it (no install; it keeps its WebView data in data/ beside it). Without FUSE 2 (libfuse2), run it with --appimage-extract-and-run. The Linux CLI is static (musl): a NAS, Alpine or an older glibc too; chmod +x it first."
             echo
+            echo "Android ARM64 (arm64-v8a, Android 7.0+): install ps5-dump-forge-$ver-android-arm64-v8a.apk directly; its SHA-256 is in the adjacent .apk.sha256 file. The same app can check, download, verify and open Android's user-confirmed installer. Keep the persistent signing certificate to update an existing install."
+            echo
             echo "Update the CLI in place with \`ps5-dump-forge update --install\` (checked against SHA256SUMS); the app tells you when a release is out."
             echo
             echo "PS5 (jailbroken, with an ELF loader): load ps5-dump-forge-$ver-ps5.elf, e.g. send it to elfldr's port 9021 or list it in the webkit autoloader's autoload.txt, then open http://<ps5-ip>:8095 in a browser."
             echo "The web UI has no access control: use it on a trusted network."
             echo "ps5-payload-manager: add https://github.com/$GITHUB_REPOSITORY/releases/latest/download/payloads.json as a custom repository to install and update the payload there (payloads.json carries the .elf's SHA-256)."
             echo
-            echo "SHA256SUMS lists every app, CLI and .elf. README, LICENSE (GPL-3.0), the UnRAR license and THIRD-PARTY-NOTICES.md are in the source archives below, the complete corresponding source of this release."
+            echo "SHA256SUMS lists every app, CLI, .elf and the Android APK; the APK also has its own .apk.sha256 sidecar. README, LICENSE (GPL-3.0), the UnRAR license and THIRD-PARTY-NOTICES.md are in the source archives below, the complete corresponding source of this release."
             case "$GITHUB_REF_NAME" in *-*)
               echo
               echo "Test release: not every format has been tested on a console yet. Keep the original dump." ;;
@@ -271,5 +379,6 @@ jobs:
           } > notes.md
           # A tag with a suffix (v0.0.1-pre) becomes a pre-release.
           pre=; case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
+          if [[ -n $pre ]]; then echo '::error::Android publication is only supported for stable vX.Y.Z tags; no Android-only tag is allowed.'; exit 1; fi
           gh release create "$GITHUB_REF_NAME" dist/* --draft $pre \
             --verify-tag --title "PS5 Dump Forge $GITHUB_REF_NAME" --notes-file notes.md
