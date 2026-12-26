@@ -15,6 +15,9 @@ export ANDROID_KEYSTORE_PATH ANDROID_REQUIRE_RELEASE_SIGNING=true
 [[ ${ANDROID_SIGNING_CERT_SHA256} =~ ^([A-Fa-f0-9]{2}:){31}[A-Fa-f0-9]{2}$ || ${ANDROID_SIGNING_CERT_SHA256} =~ ^[A-Fa-f0-9]{64}$ ]] || fail 'ANDROID_SIGNING_CERT_SHA256 must be a public SHA-256 certificate fingerprint'
 [[ -n ${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}} ]] || fail 'ANDROID_HOME or ANDROID_SDK_ROOT is required'
 [[ -n ${JAVA_HOME:-} ]] || fail 'JAVA_HOME (JDK 21) is required'
+if [[ -z ${NDK_HOME:-} && -d ${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk/29.0.14206865 ]]; then
+  export NDK_HOME=${ANDROID_HOME:-$ANDROID_SDK_ROOT}/ndk/29.0.14206865
+fi
 if [[ -x $JAVA_HOME/bin/keytool ]]; then keytool=$JAVA_HOME/bin/keytool
 elif [[ -x $JAVA_HOME/bin/keytool.exe ]]; then keytool=$JAVA_HOME/bin/keytool.exe
 else fail 'keytool not found under JAVA_HOME'; fi

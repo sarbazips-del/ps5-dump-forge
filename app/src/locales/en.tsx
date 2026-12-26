@@ -801,6 +801,7 @@ const en = {
       permission: "Allow installation from this app in Android settings, then retry.",
       cancelled: "The update was cancelled.",
       installer: "Android’s installer could not be opened.",
+      busy: "An update download is already running.",
     } as Record<import("../android-update").AndroidErrorCode, string> | undefined,
     failed: (v: string) => `Couldn't update to v${v}`,
     timeout: (v: string) => `v${v} didn't start within a minute. If it was downloaded, stop Dump Forge and open it again to finish the update.`,

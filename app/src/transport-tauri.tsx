@@ -58,7 +58,7 @@ let androidDiscovery: Promise<string | null> | null = null;
 
 function nativeError(e: unknown): never {
   if (e === "not-found") throw new AndroidUpdateError("http", 404);
-  if (typeof e === "string" && ["offline", "timeout", "rate-limit", "http", "invalid", "checksum", "incompatible", "unsupported", "package", "signature", "permission", "cancelled", "installer"].includes(e)) throw new AndroidUpdateError(e as AndroidUpdateError["code"]);
+  if (typeof e === "string" && ["offline", "timeout", "rate-limit", "http", "invalid", "checksum", "incompatible", "unsupported", "package", "signature", "permission", "cancelled", "installer", "busy"].includes(e)) throw new AndroidUpdateError(e as AndroidUpdateError["code"]);
   if (e instanceof Error) throw e;
   throw new AndroidUpdateError("unsupported");
 }

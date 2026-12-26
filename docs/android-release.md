@@ -37,7 +37,7 @@ Local builds require `ANDROID_KEYSTORE_PATH` instead of `ANDROID_SIGNING_KEYSTOR
 
 ## Build and verification
 
-Prerequisites: Node LTS, Rust `1.100.0` from `rust-toolchain.toml` with `aarch64-linux-android`, JDK 21, Android SDK platform 37, build-tools `37.0.0`, NDK `29.0.13846066`, and the checked-in Gradle 9.6.1 wrapper. `ANDROID_HOME`/`ANDROID_SDK_ROOT` and `JAVA_HOME` must point to installed toolchains. The script builds the frontend and runs Tauri's Android ARM64 Release build, verifies ZIP/ELF ABI, manifest ID/version/debuggable/split flags, APK signing and the persistent certificate, then writes the raw APK and checksum into `dist/` (or `DIST_DIR`).
+Prerequisites: Node LTS, Rust `1.100.0` from `rust-toolchain.toml` with `aarch64-linux-android`, JDK 21, Android SDK platform 36, build-tools `37.0.0`, NDK `29.0.14206865`, and the checked-in Gradle 9.6.1 wrapper. `ANDROID_HOME`/`ANDROID_SDK_ROOT` and `JAVA_HOME` must point to installed toolchains. The script builds the frontend and runs Tauri's Android ARM64 Release build, verifies ZIP/ELF ABI, manifest ID/version/debuggable/split flags, APK signing and the persistent certificate, then writes the raw APK and checksum into `dist/` (or `DIST_DIR`).
 
 ```sh
 node scripts/android-release-version.mjs

@@ -6,7 +6,7 @@ export const ANDROID_CHECK_TIMEOUT = 15_000;
 export const MAX_APK_SIZE = 512 * 1024 * 1024;
 export interface InstalledAndroid { versionName: string; versionCode: number; arm64: boolean; applicationId: string }
 export interface AndroidCandidate { version: string; versionCode: number; asset: string; checksumAsset: string; checksum: string; size: number }
-export type AndroidErrorCode = "offline" | "timeout" | "rate-limit" | "http" | "invalid" | "checksum" | "incompatible" | "unsupported" | "package" | "signature" | "permission" | "cancelled" | "installer";
+export type AndroidErrorCode = "offline" | "timeout" | "rate-limit" | "http" | "invalid" | "checksum" | "incompatible" | "unsupported" | "package" | "signature" | "permission" | "cancelled" | "installer" | "busy";
 export class AndroidUpdateError extends Error {
   code: AndroidErrorCode;
   status?: number;
