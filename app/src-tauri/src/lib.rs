@@ -667,7 +667,7 @@ fn open_url(url: &str) -> Result<(), String> {
         host_env(&mut c);
         c
     };
-    run(cmd.arg(url)).map_err(|e| format!("could not open {url}: {e}"))
+    run_command(cmd.arg(url)).map_err(|e| format!("could not open {url}: {e}"))
 }
 
 // Linux has no portable way to select the file, so `xdg-open` opens its folder.
@@ -702,12 +702,12 @@ fn reveal_path(path: &Path) -> std::io::Result<()> {
     };
     #[cfg(not(target_os = "android"))]
     {
-        run(&mut cmd)
+        run_command(&mut cmd)
     }
 }
 
 #[cfg(not(target_os = "android"))]
-fn run(cmd: &mut std::process::Command) -> std::io::Result<()> {
+fn run_command(cmd: &mut std::process::Command) -> std::io::Result<()> {
     let status = cmd.status()?;
     // Explorer exits non-zero even when it worked.
     if cfg!(not(target_os = "windows")) && !status.success() {

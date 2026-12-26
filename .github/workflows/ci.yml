@@ -118,12 +118,22 @@ jobs:
           java-version: '21'
       - name: Android SDK and NDK
         run: |
-          sdkmanager="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/cmdline-tools/latest/bin/sdkmanager"
-          if [[ ! -x "$sdkmanager" ]]; then sdkmanager=$(command -v sdkmanager); fi
-          (yes || true) | "$sdkmanager" --licenses > /tmp/forge-android-licenses.log 2>&1
-          "$sdkmanager" 'platform-tools' 'platforms;android-37' 'build-tools;37.0.0' 'ndk;29.0.13846066'
-          echo "ANDROID_NDK_HOME=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/ndk/29.0.13846066" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/ndk/29.0.13846066" >> "$GITHUB_ENV"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then sdkmanager=$(command -v sdkmanager || true); fi
+          if [[ -z "$sdkmanager" ]]; then echo "::error::sdkmanager not found under $sdk or in PATH"; exit 1; fi
+          if ! { (yes || true) | "$sdkmanager" --licenses && "$sdkmanager" 'platform-tools' 'platforms;android-37' 'build-tools;37.0.0' 'ndk;29.0.13846066'; } > /tmp/forge-android-sdk.log 2>&1; then
+            cat /tmp/forge-android-sdk.log
+            diagnostics=$(tail -20 /tmp/forge-android-sdk.log)
+            diagnostics=${diagnostics//'%'/'%25'}
+            diagnostics=${diagnostics//$'\r'/'%0D'}
+            diagnostics=${diagnostics//$'\n'/'%0A'}
+            echo "::error::$diagnostics"
+            exit 1
+          fi
+          cat /tmp/forge-android-sdk.log
+          echo "ANDROID_NDK_HOME=$sdk/ndk/29.0.13846066" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$sdk/ndk/29.0.13846066" >> "$GITHUB_ENV"
       - name: Pinned Rust and Android ARM64 target
         run: |
           rustup toolchain install --no-self-update
