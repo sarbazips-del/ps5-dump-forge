@@ -30,6 +30,8 @@ export interface PickOptions {
   peersOnly?: boolean;
   /** With `devices`, no `start`: open on this device. */
   local?: boolean;
+  /** Android: a directory input can be imported from the system picker (not an output picker). */
+  importFolder?: boolean;
   nasExtensions?: string[];
 }
 
@@ -68,8 +70,8 @@ export interface Transport {
   useOffline(): boolean;
   address(): string | null;
   debug(): boolean;
-  /** The app is always "host"; the http build asks the server. */
-  platform(): Promise<"host" | "ps5">;
+  /** The native app distinguishes Android; the http build asks the server. */
+  platform(): Promise<"host" | "ps5" | "android">;
   /** Null in the app or on a host server. */
   notifications(): Promise<boolean | null>;
   setNotifications(on: boolean): Promise<boolean | null>;
@@ -80,6 +82,11 @@ export interface Transport {
   /** Android only; optional on the HTTP/desktop transports. */
   discoverAndroidUpdate?(): Promise<string | null>;
   cancelAndroidUpdate?(): Promise<void>;
+  /** Android's system picker copies to/from app-owned storage (not available on desktop/PS5). */
+  androidFiles?: {
+    import(directory: boolean, multiple: boolean, destination?: string): Promise<string[]>;
+    export(path: string): Promise<boolean>;
+  };
   /** `over`: the pointer (CSS pixels) while dragged over, null when they leave or drop. */
   onDrop(f: (d: DropEvent) => void, over?: (at: { x: number; y: number } | null) => void): Unlisten;
   /** http build: resolves with the staged path (an `add`'s `from`); rejects with the server's error or on `signal`. The app rejects. */

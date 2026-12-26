@@ -3,7 +3,7 @@
 
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import { errorText, prettyBytes, runtimePlatform } from "./api";
+import { androidFileError, errorText, prettyBytes, runtimePlatform } from "./api";
 import { NAS_PORT, type NasProtocol } from "./peers";
 import { Dots, FOCUSABLE, openOverlay, pairPromptUp, panelId, tabId, TabList } from "./common";
 import { useMessages } from "./i18n";
@@ -41,6 +41,8 @@ export interface SavedDevices {
 export interface PickerBackend {
   list(path: string | null): Promise<Listing>;
   saved(): Promise<SavedDevices>;
+  /** Android only: copy a selection from the system picker into app-owned storage. */
+  import?(directory: boolean, multiple: boolean): Promise<string[]>;
 }
 
 interface Tab {
@@ -197,6 +199,7 @@ function Picker({
   const [rootPaths, setRoots] = useState<string[]>([]);
   // A listing is on its way: what shows is still the previous folder's, so it can't be chosen.
   const [pending, setPending] = useState(true);
+  const [importing, setImporting] = useState(false);
   const seq = useRef(0);
   const [cursor, setCursor] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -229,7 +232,7 @@ function Picker({
       if (fallBack) void go(null);
       else {
         setPending(false);
-        setError(errorText(e));
+        setError(b.import && dev.root === null ? androidFileError(e) : errorText(e));
       }
     }
   };
@@ -309,6 +312,8 @@ function Picker({
   const named = query ? listed.filter((e) => (here === null ? e.path : e.name).toLowerCase().includes(query)) : listed;
   const entries = files === o ? named : [...named.filter((e) => !off(e)), ...named.filter(off)];
   const atTop = here === null || here === dev.root;
+  const managedRoot = !!b.import && dev.root === null && here !== null && !isNet(here) && rootPaths.includes(here);
+  const parent = managedRoot ? null : listing?.parent ?? null;
   const rows = entries.slice(0, MAX_ROWS);
   const anyOff = rows.some(off);
   const stop = cursor !== null && (cursor === UP ? !atTop : rows.some((e) => e.path === cursor)) ? cursor : atTop ? rows[0]?.path : UP;
@@ -323,6 +328,16 @@ function Picker({
     setTab(i);
     setListing(null);
     void go(null);
+  };
+  const importFromAndroid = async (directory: boolean) => {
+    if (!b.import || importing) return;
+    setImporting(true);
+    setError(null);
+    try {
+      const paths = await b.import(directory, multiple && !directory);
+      if (paths.length > 0) give(paths);
+    } catch (e) { setError(androidFileError(e)); }
+    finally { setImporting(false); }
   };
 
   return (
@@ -402,6 +417,7 @@ function Picker({
           </div>
           {/* This device's bookmarks (the Transfer screen's and File explorer's), to jump to a folder. */}
           {dev.root === null && <Bookmarks root={null} here={here} onOpen={(path) => path !== here && void go(path)} />}
+          {b.import && dev.root === null && <p className="muted android-storage-hint">{messages.androidFiles.hint}</p>}
           {anyOff && (
             <p className="note-line muted">
               <Icon name="info" />
@@ -429,11 +445,11 @@ function Picker({
                   className="pick-row"
                   tabIndex={stop === UP ? 0 : -1}
                   onFocus={() => setCursor(UP)}
-                  onClick={() => go(listing?.parent ?? null)}
+                  onClick={() => go(parent)}
                 >
                   <Icon name="up" />
                   <span className="pick-name">
-                    {listing?.parent || dev.root !== null ? t.parent : t.allDrives}
+                    {parent || dev.root !== null ? t.parent : t.allDrives}
                   </span>
                 </button>
               </li>
@@ -486,6 +502,13 @@ function Picker({
           )}
         </div>
         <div className="row end pick-foot">
+          {b.import && dev.root === null && (
+            <>
+              {!o.directory && <button type="button" disabled={importing} onClick={() => void importFromAndroid(false)}><Icon name="file" />{messages.androidFiles.importFile}</button>}
+              {(o.directory ? o.importFolder : o.folderToo) && <button type="button" disabled={importing} onClick={() => void importFromAndroid(true)}><Icon name="folder" />{messages.androidFiles.importFolder}</button>}
+              {importing && <span className="muted" role="status">{t.loading}<Dots /></span>}
+            </>
+          )}
           <button type="button" ref={cancel} onClick={() => done(null)}>
             {t.cancel}
           </button>

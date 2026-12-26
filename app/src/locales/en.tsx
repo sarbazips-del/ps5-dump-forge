@@ -12,6 +12,18 @@ import type { Engine, PackLevel } from "../build/formats";
 import type { Note } from "../target";
 
 const en = {
+  androidFiles: {
+    importFile: "Import file",
+    importFolder: "Import folder",
+    export: "Export",
+    exportName: (name: string) => `Export ${name}`,
+    imported: "Imported to this device.",
+    exported: "Exported.",
+    hint: "Android copies selected files into Forge storage. Export finished files to keep them elsewhere.",
+    permission: "Android denied access. Choose a location Forge can read or write.",
+    busy: "Another file operation is already running. Wait for it to finish.",
+    failed: "Android couldn't complete this file operation. Try again or choose another location.",
+  },
   // App.tsx
   app: {
     screens: "Screens",

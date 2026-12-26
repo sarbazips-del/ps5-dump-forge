@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { api, errorText, pick, prettyBytes, runtimePlatform, type DirEntry, type DirListing, type RuntimePlatform } from "./api";
+import { androidFileError, androidFiles, api, errorText, pick, prettyBytes, runtimePlatform, type DirEntry, type DirListing, type RuntimePlatform } from "./api";
 import { Bookmarks, BookmarkToggle } from "./bookmarks";
 import {
   ARCHIVE_EXTENSIONS,
@@ -112,10 +112,10 @@ export function Files(props: {
   useEffect(() => void lookup(), []);
   const { devices, loaded } = useFilesDevices();
   const ps5 = platform === "ps5";
-  const all: (FilesDevice | null)[] = [...(ps5 ? [null] : []), ...devices];
+  const all: (FilesDevice | null)[] = [...(ps5 || platform === "android" ? [null] : []), ...devices];
   const idOf = (d: FilesDevice | null) => d?.id ?? LOCAL;
   const tabs: DeviceTab[] = all.map((d) =>
-    d ? { id: d.id, name: d.name, icon: d.icon, online: d.online, tag: d.tag } : { id: LOCAL, name: t.thisDevice, icon: "disc", online: true },
+    d ? { id: d.id, name: d.name, icon: d.icon, online: d.online, tag: d.tag } : { id: LOCAL, name: t.thisDevice, icon: ps5 ? "disc" : "drive", online: true },
   );
   const [tab, setTab] = useState<string | null>(null);
   const online = tabs.filter((d) => d.online);
@@ -219,7 +219,8 @@ function Explorer(props: {
   device?: FilesDevice;
 }) {
   const { device, platform } = props;
-  const t = useMessages().storage;
+  const messages = useMessages();
+  const t = messages.storage;
   const inst = useMessages().install;
   const tabs = useMessages().app;
   const build = useMessages().rail.build;
@@ -240,6 +241,7 @@ function Explorer(props: {
   // A spinner only past 150ms, so a fast listing doesn't flash it.
   const [slowKey, setSlowKey] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [androidBusy, setAndroidBusy] = useState(false);
   const [storage, setStorage] = useState<{ free: number; total: number } | null>(null);
   const acting = useRef(false);
   // The row an action is changing (every row's actions locked until it ends).
@@ -283,7 +285,7 @@ function Explorer(props: {
       setListError(null);
     } catch (e) {
       if (mine !== seq.current) return;
-      setListError({ key: at, n: mine, text: errorText(e) });
+      setListError({ key: at, n: mine, text: androidFiles && !device ? androidFileError(e) : errorText(e) });
     } finally {
       clearTimeout(timer);
     }
@@ -539,6 +541,27 @@ function Explorer(props: {
     setRefreshing(true);
     void load().finally(() => setRefreshing(false));
   };
+  const importAndroid = async (directory: boolean) => {
+    if (!androidFiles || androidBusy) return;
+    setAndroidBusy(true);
+    setNotice(null);
+    setActError(null);
+    try {
+      const paths = await androidFiles.import(directory, !directory, here?.path ?? undefined);
+      if (paths.length > 0) { setNotice(messages.androidFiles.imported); await load(); }
+    } catch (e) { setActError({ lead: t.cantList, text: androidFileError(e) }); }
+    finally { setAndroidBusy(false); }
+  };
+  const exportAndroid = async (path: string) => {
+    if (!androidFiles || androidBusy) return;
+    setAndroidBusy(true);
+    setNotice(null);
+    setActError(null);
+    try {
+      if (await androidFiles.export(path)) setNotice(messages.androidFiles.exported);
+    } catch (e) { setActError({ lead: t.cantList, text: androidFileError(e) }); }
+    finally { setAndroidBusy(false); }
+  };
   const handOff = (to: HandOff, e: DirEntry) => {
     const kind = e.dir ? "folder" : sourceKind(e.name);
     if (kind) to({ path: e.path, kind });
@@ -656,6 +679,11 @@ function Explorer(props: {
       <div className="storage-head">
         <div className="storage-actions">
           <FreeSpace storage={storage} />
+          {platform === "android" && !device && androidFiles && <>
+            <button type="button" className="small" disabled={androidBusy} onClick={() => void importAndroid(false)}><Icon name="file" />{messages.androidFiles.importFile}</button>
+            <button type="button" className="small" disabled={androidBusy} onClick={() => void importAndroid(true)}><Icon name="folder" />{messages.androidFiles.importFolder}</button>
+            {androidBusy && <span className="muted" role="status">{loading}<Dots /></span>}
+          </>}
           <button type="button" className="small" onClick={refresh} aria-disabled={refreshing || undefined} aria-busy={refreshing || undefined}>
             <Icon name="refresh" />
             {t.refresh}
@@ -663,6 +691,7 @@ function Explorer(props: {
           </button>
         </div>
       </div>
+      {platform === "android" && !device && androidFiles && <p className="muted android-storage-hint">{messages.androidFiles.hint}</p>}
       <div className={`files-panes${tree ? " tree" : ""}`}>
         {tree && (
           <nav className="files-tree" ref={treeNav} aria-label={t.folders} onKeyDown={treeKey}>
@@ -860,6 +889,11 @@ function Explorer(props: {
                             ]}
                             onChoose={(what) => handOff(what === "edit" ? props.onEdit : props.onConvert, e)}
                           />
+                        )}
+                        {platform === "android" && !device && androidFiles && !roots && !e.link && !editing && (
+                          <button type="button" className="small icon-only xbtn" tabIndex={mine} disabled={locked || acted || androidBusy} aria-label={messages.androidFiles.exportName(e.name)} title={messages.androidFiles.exportName(e.name)} onClick={() => void exportAndroid(e.path)}>
+                            <Icon name="download" />
+                          </button>
                         )}
                         {pkg && !editing && (
                           <button type="button" className="small icon-only xbtn" tabIndex={mine} disabled={locked || acted} aria-label={inst.installName(e.name)} title={inst.installName(e.name)} onClick={() => queueInstall([{ path: e.path, size: e.size }], device?.ps5)}>

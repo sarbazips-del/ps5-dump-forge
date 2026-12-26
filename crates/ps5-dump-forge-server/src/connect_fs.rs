@@ -3645,7 +3645,7 @@ mod tests {
         let dir = app.join("connect");
         fs::create_dir_all(&app).unwrap();
         fs::write(base.join("public.txt"), b"public").unwrap();
-        let a = Connect::start_with_private(&dir, 0, &[app.clone()]).unwrap();
+        let a = Connect::start_with_private(&dir, 0, std::slice::from_ref(&app)).unwrap();
         let peer = temp_dir("private-default-peer");
         let b = Connect::start_rooted(&peer, 0, None).unwrap();
         let o = crate::connect::pair_for_test(&b, &a, &format!("127.0.0.1:{}", a.me().port), true);

@@ -753,7 +753,7 @@ function Explorer(props: {
     const at = here;
     const gen = props.gen;
     const paths = folder
-      ? await pickPath({ directory: true, title: t.pickAddFolder, devices: true, peersOnly: true }).then((p) => (p === null ? null : [p]))
+      ? await pickPath({ directory: true, title: t.pickAddFolder, devices: true, peersOnly: true, importFolder: true }).then((p) => (p === null ? null : [p]))
       : await pickFiles({ directory: false, title: t.pickAddFiles, devices: true, peersOnly: true });
     if (paths !== null) await add(gen, at, () => Promise.all(paths.map(fromHost)));
   };

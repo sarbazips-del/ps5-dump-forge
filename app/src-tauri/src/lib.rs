@@ -16,6 +16,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 #[cfg(desktop)]
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
+mod android_files;
 mod android_update;
 #[cfg(any(windows, target_os = "linux", test))]
 mod file_updater;
@@ -311,6 +312,10 @@ async fn move_path(
 /// `parent` is the folder's own; the UI stops Up at its root. A refused folder is refused here too.
 #[tauri::command]
 async fn list_dir(app: AppHandle, path: PathBuf) -> Result<Listing, String> {
+    #[cfg(target_os = "android")]
+    if !ps5_dump_forge_core::net::is_network(&path) {
+        android_files::confine(&app, &path).await?;
+    }
     blocking(app, move |_, _| {
         // A NAS or peer path has no local folder to refuse; `/` and `C:\` list too (no system dialog, so the picker reaches other folders through them).
         if !ps5_dump_forge_core::net::is_network(&path)
@@ -335,12 +340,29 @@ fn bundled_ng_version() -> &'static str {
 }
 
 #[tauri::command]
-fn home_folder() -> Option<PathBuf> {
+async fn home_folder(app: AppHandle) -> Option<PathBuf> {
     #[cfg(target_os = "android")]
     {
-        return None;
+        android_files::roots(&app)
+            .await
+            .ok()
+            .and_then(|r| r.home)
+            .or_else(|| {
+                std::env::var_os("FORGE_ANDROID_SHARE_ROOT")
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from)
+                    .map(|p| dunce::canonicalize(&p).unwrap_or(p))
+            })
     }
     #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        desktop_home()
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn desktop_home() -> Option<PathBuf> {
     std::env::home_dir().map(|h| dunce::simplified(&h).to_path_buf())
 }
 
@@ -348,69 +370,76 @@ fn home_folder() -> Option<PathBuf> {
 // ponytail: a root still stalled at the deadline leaves its thread running.
 #[tauri::command]
 async fn local_roots(app: AppHandle) -> Result<Vec<PathBuf>, String> {
-    blocking(app, |_, _| {
-        if cfg!(target_os = "android") {
-            return Ok(Vec::new());
-        }
-        let mut candidates: Vec<PathBuf> = if cfg!(windows) {
-            ('A'..='Z')
-                .map(|d| PathBuf::from(format!("{d}:\\")))
-                .collect()
-        } else {
-            ["/Volumes", "/media", "/run/media", "/mnt"]
-                .map(PathBuf::from)
-                .into()
-        };
-        // Linux: every mounted disk is a root too (issue #52), a folder reached twice through a link listed once; read lossily.
-        #[cfg(target_os = "linux")]
-        if let Ok(info) = std::fs::read("/proc/self/mountinfo") {
-            candidates.extend(disk_mounts(&String::from_utf8_lossy(&info)));
-        }
-        if !cfg!(windows) {
-            candidates.push(PathBuf::from("/"));
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        for (i, path) in candidates.iter().cloned().enumerate() {
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                #[cfg(windows)]
-                quiet_drive_errors();
-                let refused = path.parent().is_some() && folder_refusal(&path).is_some();
-                let opens = !refused && std::fs::read_dir(&path).is_ok();
-                let real = if cfg!(windows) {
-                    path
-                } else {
-                    dunce::canonicalize(&path).unwrap_or(path)
-                };
-                let _ = tx.send((i, opens.then_some(real)));
-            });
-        }
-        // A home that is a disk of its own isn't listed again.
-        const HOME: usize = usize::MAX;
-        if let Some(home) = home_folder() {
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send((HOME, dunce::canonicalize(&home).ok()));
-            });
-        }
-        drop(tx);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
-        let mut roots = vec![None; candidates.len()];
-        let mut seen = std::collections::HashSet::new();
-        while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
-            match rx.recv_timeout(left) {
-                Ok((HOME, home)) => seen.extend(home),
-                Ok((i, root)) => roots[i] = root,
-                Err(_) => break,
+    #[cfg(target_os = "android")]
+    {
+        return Ok(android_files::roots(&app)
+            .await
+            .map(|r| r.volumes)
+            .unwrap_or_default());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        blocking(app, |_, _| {
+            let mut candidates: Vec<PathBuf> = if cfg!(windows) {
+                ('A'..='Z')
+                    .map(|d| PathBuf::from(format!("{d}:\\")))
+                    .collect()
+            } else {
+                ["/Volumes", "/media", "/run/media", "/mnt"]
+                    .map(PathBuf::from)
+                    .into()
+            };
+            // Linux: every mounted disk is a root too (issue #52), a folder reached twice through a link listed once; read lossily.
+            #[cfg(target_os = "linux")]
+            if let Ok(info) = std::fs::read("/proc/self/mountinfo") {
+                candidates.extend(disk_mounts(&String::from_utf8_lossy(&info)));
             }
-        }
-        Ok(roots
-            .into_iter()
-            .flatten()
-            .filter(|p| seen.insert(p.clone()))
-            .collect())
-    })
-    .await
+            if !cfg!(windows) {
+                candidates.push(PathBuf::from("/"));
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            for (i, path) in candidates.iter().cloned().enumerate() {
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    #[cfg(windows)]
+                    quiet_drive_errors();
+                    let refused = path.parent().is_some() && folder_refusal(&path).is_some();
+                    let opens = !refused && std::fs::read_dir(&path).is_ok();
+                    let real = if cfg!(windows) {
+                        path
+                    } else {
+                        dunce::canonicalize(&path).unwrap_or(path)
+                    };
+                    let _ = tx.send((i, opens.then_some(real)));
+                });
+            }
+            // A home that is a disk of its own isn't listed again.
+            const HOME: usize = usize::MAX;
+            if let Some(home) = desktop_home() {
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send((HOME, dunce::canonicalize(&home).ok()));
+                });
+            }
+            drop(tx);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+            let mut roots = vec![None; candidates.len()];
+            let mut seen = std::collections::HashSet::new();
+            while let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) {
+                match rx.recv_timeout(left) {
+                    Ok((HOME, home)) => seen.extend(home),
+                    Ok((i, root)) => roots[i] = root,
+                    Err(_) => break,
+                }
+            }
+            Ok(roots
+                .into_iter()
+                .flatten()
+                .filter(|p| seen.insert(p.clone()))
+                .collect())
+        })
+        .await
+    }
 }
 
 /// Mount points in `/proc/self/mountinfo` of disk filesystems: not `/`, no kernel, container or package-image ones.
@@ -515,7 +544,7 @@ async fn stale_parts(app: AppHandle, dirs: Vec<PathBuf>) -> Result<Vec<PathBuf>,
 /// The webview names a job, not a path, so only what this session published can be revealed.
 #[tauri::command]
 async fn reveal(app: AppHandle, id: JobId) -> Result<(), String> {
-    blocking(app, move |_, state| {
+    let path = blocking(app.clone(), move |_, state| {
         let path = lock(&state.outputs)
             .get(&id)
             .cloned()
@@ -523,9 +552,22 @@ async fn reveal(app: AppHandle, id: JobId) -> Result<(), String> {
         if !path.exists() {
             return Err(format!("{} is gone (moved or deleted)", path.display()));
         }
-        reveal_path(&path).map_err(|e| format!("could not show {}: {e}", path.display()))
+        Ok(path)
     })
-    .await
+    .await?;
+    #[cfg(target_os = "android")]
+    {
+        android_files::android_files_export(app, path.to_string_lossy().into_owned())
+            .await
+            .map(|_| ())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        blocking(app, move |_, _| {
+            reveal_path(&path).map_err(|e| format!("could not show {}: {e}", path.display()))
+        })
+        .await
+    }
 }
 
 /// A fixed URL, so the webview can't have anything else opened.
@@ -671,15 +713,8 @@ fn open_url(url: &str) -> Result<(), String> {
 }
 
 // Linux has no portable way to select the file, so `xdg-open` opens its folder.
+#[cfg(not(target_os = "android"))]
 fn reveal_path(path: &Path) -> std::io::Result<()> {
-    #[cfg(target_os = "android")]
-    {
-        let _ = path;
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "file reveal is not supported on Android",
-        ));
-    }
     #[cfg(target_os = "macos")]
     let mut cmd = {
         let mut c = std::process::Command::new("/usr/bin/open");
@@ -1305,7 +1340,9 @@ pub fn run() {
     file_updater::sweep();
     let builder = tauri::Builder::default();
     #[cfg(target_os = "android")]
-    let builder = builder.plugin(android_update::plugin());
+    let builder = builder
+        .plugin(android_update::plugin())
+        .plugin(android_files::plugin());
     #[cfg(target_os = "macos")]
     let builder = builder.menu(macos_menu).on_menu_event(|app, event| {
         if event.id() == QUIT_MENU_ID && request_quit(app) {
@@ -1483,6 +1520,8 @@ pub fn run() {
             android_update::android_update_cancel,
             android_update::android_update_checksum,
             android_update::android_update_status,
+            android_files::android_files_pick,
+            android_files::android_files_export,
             quit_app,
             connect_state,
             connect_pair,

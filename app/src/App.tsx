@@ -133,14 +133,17 @@ export function App() {
     },
     [goTo],
   );
-  // http build: null until the server answers (asked again each time it is back online).
+  // The http build retries when back online; native builds identify Android versus desktop too.
   const [platform, setPlatform] = useState<RuntimePlatform | null>(null);
   const offline = useOffline();
   useEffect(() => {
-    if (web && platform === null && !offline) runtimePlatform().then(setPlatform, () => {});
+    if (platform === null && !offline) runtimePlatform().then(setPlatform, () => {});
   }, [platform, offline]);
-  const ps5 = platform !== "host";
+  const ps5 = web ? platform !== "host" : platform === "ps5";
   const shoulders = platform === "ps5";
+  useEffect(() => {
+    if (platform) document.documentElement.dataset.platform = platform;
+  }, [platform]);
 
   useEffect(() => {
     // A job that deleted its source: heard from its done event or a restored finished job; once per job.

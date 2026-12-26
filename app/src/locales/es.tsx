@@ -11,6 +11,18 @@ const FILES = { one: "archivo", many: "archivos", other: "archivos" };
 const CHECKS = { one: "comprobación", many: "comprobaciones", other: "comprobaciones" };
 
 const es: Messages = {
+  androidFiles: {
+    importFile: "Importar archivo",
+    importFolder: "Importar carpeta",
+    export: "Exportar",
+    exportName: (name) => `Exportar ${name}`,
+    imported: "Importado a este dispositivo.",
+    exported: "Exportado.",
+    hint: "Android copia los archivos seleccionados al almacenamiento de Forge. Exporta los archivos terminados para conservarlos en otro lugar.",
+    permission: "Android denegó el acceso. Elige una ubicación que Forge pueda leer o modificar.",
+    busy: "Ya hay otra operación de archivos en curso. Espera a que termine.",
+    failed: "Android no pudo completar esta operación de archivos. Inténtalo de nuevo o elige otra ubicación.",
+  },
   // App.tsx
   app: {
     screens: "Pantallas",

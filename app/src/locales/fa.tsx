@@ -29,6 +29,18 @@ const count = (n: number, noun: string): string =>
 const dottedFa = (ext: string[]) => ext.map((e) => iso(`.${e}`)).join(" یا ");
 
 const fa: Messages = {
+  androidFiles: {
+    importFile: "وارد کردن فایل",
+    importFolder: "وارد کردن پوشه",
+    export: "خروجی گرفتن",
+    exportName: (name) => `خروجی گرفتن از ${iso(name)}`,
+    imported: "به این دستگاه وارد شد.",
+    exported: "خروجی گرفته شد.",
+    hint: "اندروید فایل‌های انتخاب‌شده را در فضای Forge کپی می‌کند. برای نگهداری فایل‌های نهایی در جای دیگر، خروجی بگیرید.",
+    permission: "اندروید دسترسی را رد کرد. مکانی را انتخاب کنید که Forge بتواند بخواند یا در آن بنویسد.",
+    busy: "عملیات فایل دیگری در حال انجام است. منتظر بمانید تا تمام شود.",
+    failed: "اندروید نتوانست این عملیات فایل را کامل کند. دوباره تلاش کنید یا مکان دیگری انتخاب کنید.",
+  },
   // App.tsx
   app: {
     screens: "بخش‌ها",

@@ -9,6 +9,18 @@ const PKGS = (n: number) => `패키지 ${num(n)}개`;
 
 
 const ko: Messages = {
+  androidFiles: {
+    importFile: "파일 가져오기",
+    importFolder: "폴더 가져오기",
+    export: "내보내기",
+    exportName: (name) => `${name} 내보내기`,
+    imported: "이 기기로 가져왔습니다.",
+    exported: "내보냈습니다.",
+    hint: "Android가 선택한 파일을 Forge 저장소에 복사합니다. 완료된 파일을 다른 곳에 보관하려면 내보내세요.",
+    permission: "Android가 접근을 거부했습니다. Forge가 읽거나 쓸 수 있는 위치를 선택하세요.",
+    busy: "다른 파일 작업이 이미 실행 중입니다. 완료될 때까지 기다리세요.",
+    failed: "Android가 이 파일 작업을 완료하지 못했습니다. 다시 시도하거나 다른 위치를 선택하세요.",
+  },
   // App.tsx
   app: {
     screens: "화면",

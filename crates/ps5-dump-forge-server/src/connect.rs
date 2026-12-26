@@ -198,6 +198,13 @@ impl Peers {
 
 /// The PS5's console name, else the host name, else "PS5" / "PC"; at most 32 characters.
 pub fn device_name() -> String {
+    #[cfg(target_os = "android")]
+    if let Some(name) = std::env::var("FORGE_ANDROID_DEVICE_NAME")
+        .ok()
+        .filter(|n| !n.trim().is_empty())
+    {
+        return name.chars().take(32).collect();
+    }
     #[cfg(target_env = "ps5")]
     if let Some(name) = console_nickname() {
         return name.chars().take(32).collect();
@@ -222,6 +229,8 @@ pub fn device_name() -> String {
         .unwrap_or_else(|| {
             if cfg!(target_env = "ps5") {
                 "PS5"
+            } else if cfg!(target_os = "android") {
+                "Android"
             } else {
                 "PC"
             }
@@ -1558,14 +1567,25 @@ fn plain_path(path: &str) -> Result<String, String> {
 
 // ---- The share root ----------------------------------------------------------------------------
 
-/// `/`, on Windows the root of the home folder's drive (the drives are `Share`'s).
+/// `/`, on Windows the root of the home folder's drive (the drives are `Share`'s), and
+/// on Android only the app-owned external folder that MainActivity supplied (never `/`).
 pub fn default_share_root() -> Option<PathBuf> {
-    if cfg!(windows) {
+    if cfg!(target_os = "android") {
+        android_share_root(std::env::var_os("FORGE_ANDROID_SHARE_ROOT").as_deref())
+    } else if cfg!(windows) {
         let home = std::env::home_dir().filter(|h| h.is_absolute())?;
         home.ancestors().last().map(PathBuf::from)
     } else {
         Some(PathBuf::from("/"))
     }
+}
+
+fn android_share_root(value: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    let p = PathBuf::from(value?);
+    (p.is_absolute()
+        && !p.components().any(|c| c == Component::ParentDir)
+        && p.ends_with("Android/data/io.github.quer3q.ps5_dump_forge/files"))
+    .then_some(p)
 }
 
 /// `base` + a checked manifest path, one plain name at a time (a `C:` part can't replace it).
@@ -2160,6 +2180,35 @@ mod tests {
         assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
         c.shutdown();
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn android_shares_only_its_app_owned_external_storage() {
+        let p = "/storage/emulated/0/Android/data/io.github.quer3q.ps5_dump_forge/files";
+        assert_eq!(
+            android_share_root(Some(std::ffi::OsStr::new(p))),
+            Some(PathBuf::from(p))
+        );
+        let removable = "/storage/ABCD-1234/Android/data/io.github.quer3q.ps5_dump_forge/files";
+        assert_eq!(
+            android_share_root(Some(std::ffi::OsStr::new(removable))),
+            Some(PathBuf::from(removable))
+        );
+        for bad in [
+            None,
+            Some("/"),
+            Some("/storage/emulated/0"),
+            Some("/data/user/0/io.github.quer3q.ps5_dump_forge/files"),
+            Some("relative/Android/data/io.github.quer3q.ps5_dump_forge/files"),
+            Some("/storage/../Android/data/io.github.quer3q.ps5_dump_forge/files"),
+            Some("/storage/emulated/0/Android/data/another.app/files"),
+        ] {
+            assert_eq!(
+                android_share_root(bad.map(std::ffi::OsStr::new)),
+                None,
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]

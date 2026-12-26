@@ -10,6 +10,18 @@ const PKGS = (n: number) => `${num(n)} 个安装包`;
 
 
 const zh: Messages = {
+  androidFiles: {
+    importFile: "导入文件",
+    importFolder: "导入文件夹",
+    export: "导出",
+    exportName: (name) => `导出 ${name}`,
+    imported: "已导入到此设备。",
+    exported: "已导出。",
+    hint: "Android 会将所选文件复制到 Forge 存储中。导出完成的文件，以便保存在其他位置。",
+    permission: "Android 拒绝了访问。请选择 Forge 可以读取或写入的位置。",
+    busy: "另一个文件操作正在进行。请等待它完成。",
+    failed: "Android 无法完成此文件操作。请重试或选择其他位置。",
+  },
   // App.tsx
   app: {
     screens: "页面",
