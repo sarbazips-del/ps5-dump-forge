@@ -6,6 +6,10 @@ license.workspace = true
 version.workspace = true
 rust-version.workspace = true
 
+[lib]
+name = "ps5_dump_forge_gui"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
 [[bin]]
 name = "Forge"
 path = "src/main.rs"

@@ -73,12 +73,159 @@ jobs:
           node-version: lts/*
       - working-directory: app
         run: npm ci && npm run build
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - if: matrix.fmt
+        working-directory: app
+        run: |
+          npm run build:http
+          for script in scripts/check-*.mjs; do node "$script"; done
+      - name: Clippy
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          if cargo clippy --workspace --all-targets --locked -- -D warnings > clippy.log 2>&1; then
+            cat clippy.log
+          else
+            status=$?
+            cat clippy.log
+            diagnostics=$(grep -A8 -B2 -E 'error(\[|:)|warning(\[|:)|could not compile|failed to run' clippy.log | head -80 || true)
+            if [[ -z $diagnostics ]]; then diagnostics=$(tail -30 clippy.log); fi
+            if [[ -n $diagnostics ]]; then
+              diagnostics=${diagnostics//'%'/'%25'}
+              diagnostics=${diagnostics//$'\r'/'%0D'}
+              diagnostics=${diagnostics//$'\n'/'%0A'}
+              echo "::error::$diagnostics"
+            fi
+            exit "$status"
+          fi
       - run: cargo test --workspace --locked --release
       # Every target onto real exFAT and FAT32 volumes (hdiutil, no root): macOS's drivers
       # renumber a file's inode at its first write and exFAT has no RENAME_EXCL.
       - if: runner.os == 'macOS'
         run: cargo test -p ps5-dump-forge-core --test fat_volumes --locked --release -- --ignored
+
+  android:
+    name: android (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Android SDK and NDK
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then sdkmanager=$(command -v sdkmanager || true); fi
+          if [[ -z "$sdkmanager" ]]; then echo "::error::sdkmanager not found under $sdk or in PATH"; exit 1; fi
+          if ! { (printf 'y\n%.0s' {1..64} || true) | "$sdkmanager" --install 'platform-tools' 'platforms;android-36' 'build-tools;37.0.0' 'ndk;29.0.14206865'; } > /tmp/forge-android-sdk.log 2>&1; then
+            cat /tmp/forge-android-sdk.log
+            diagnostics=$(grep -i -E 'error|warning|exception|failed|not found|not installed|accept\?' /tmp/forge-android-sdk.log | tail -15 || true)
+            if [[ -z $diagnostics ]]; then diagnostics=$(tail -20 /tmp/forge-android-sdk.log); fi
+            diagnostics=${diagnostics//'%'/'%25'}
+            diagnostics=${diagnostics//$'\r'/'%0D'}
+            diagnostics=${diagnostics//$'\n'/'%0A'}
+            echo "::error::$diagnostics"
+            exit 1
+          fi
+          cat /tmp/forge-android-sdk.log
+          echo "NDK_HOME=$sdk/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$sdk/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$sdk/ndk/29.0.14206865" >> "$GITHUB_ENV"
+      - name: Pinned Rust and Android ARM64 target
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add aarch64-linux-android
+      - working-directory: app
+        run: npm ci && npm run build
+      - name: Build Android ARM64 debug APK
+        id: apk
+        working-directory: app
+        env:
+          CARGO_TERM_COLOR: never
+          TERM: dumb
+        run: |
+          if npm exec -- tauri android build --ci --debug --target aarch64 --apk > /tmp/forge-android-build.log 2>&1; then
+            cat /tmp/forge-android-build.log
+          else
+            status=$?
+            cat /tmp/forge-android-build.log
+            diagnostics=$(sed -E 's/\x1B\[[0-9;]*[mK]//g' /tmp/forge-android-build.log | grep -v -E '^[[:space:]]*= note:[[:space:]]*"|^[[:space:]]*\|$|^--$' | cut -c1-400 | tail -20 || true)
+            if [[ -z $diagnostics ]]; then diagnostics=$(tail -15 /tmp/forge-android-build.log | cut -c1-400); fi
+            diagnostics=${diagnostics//'%'/'%25'}
+            diagnostics=${diagnostics//$'\r'/'%0D'}
+            diagnostics=${diagnostics//$'\n'/'%0A'}
+            echo "::error::$diagnostics"
+            exit "$status"
+          fi
+      - name: Android JVM policy tests
+        if: success() || (steps.apk.outcome == 'failure' && hashFiles('app/src-tauri/gen/android/tauri.settings.gradle') != '')
+        run: |
+          if app/src-tauri/gen/android/gradlew -p app/src-tauri/gen/android :app:testUniversalDebugUnitTest > /tmp/forge-android-tests.log 2>&1; then
+            cat /tmp/forge-android-tests.log
+          else
+            status=$?
+            cat /tmp/forge-android-tests.log
+            diagnostics=$(grep -i -A4 -B2 -E 'error|failed|failure|exception|what went wrong|could not|not found|^e:' /tmp/forge-android-tests.log | tail -60 || true)
+            if [[ -z $diagnostics ]]; then diagnostics=$(tail -40 /tmp/forge-android-tests.log); fi
+            if [[ -n $diagnostics ]]; then
+              diagnostics=${diagnostics//'%'/'%25'}
+              diagnostics=${diagnostics//$'\r'/'%0D'}
+              diagnostics=${diagnostics//$'\n'/'%0A'}
+              echo "::error::$diagnostics"
+            fi
+            exit "$status"
+          fi
+
+  smoke:
+    name: end-to-end (two Forges)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      FORGE_REQUIRE_WEB: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install --no-self-update
+          rustc --version
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - working-directory: app
+        run: npm ci && npm run build:http
+      - run: cargo build --release --locked -p ps5-dump-forge-cli
+      - name: Two-Forge smoke
+        run: |
+          mkdir -p "$RUNNER_TEMP/forge-smoke"
+          if DRY_RUN_DIR="$RUNNER_TEMP/forge-smoke" tests/scripts/dry-run.sh > /tmp/forge-smoke.log 2>&1; then
+            cat /tmp/forge-smoke.log
+          else
+            status=$?
+            cat /tmp/forge-smoke.log
+            for log in "$RUNNER_TEMP/forge-smoke/a.log" "$RUNNER_TEMP/forge-smoke/b.log"; do
+              if [[ -f $log ]]; then tail -35 "$log"; fi
+            done
+            diagnostics=$(grep -i -A3 -B1 -E 'fail|smoke:|error|exited|port .* in use|not found|could not' /tmp/forge-smoke.log | tail -60 || true)
+            if [[ -z $diagnostics ]]; then diagnostics=$(tail -40 /tmp/forge-smoke.log); fi
+            if [[ -n $diagnostics ]]; then
+              diagnostics=${diagnostics//'%'/'%25'}
+              diagnostics=${diagnostics//$'\r'/'%0D'}
+              diagnostics=${diagnostics//$'\n'/'%0A'}
+              echo "::error::$diagnostics"
+            fi
+            exit "$status"
+          fi
 
   fsck:
     # Independent checks: the writers' own read-back can share their bugs,

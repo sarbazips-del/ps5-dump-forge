@@ -23,9 +23,9 @@ done
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null; wait 2>/dev/null' EXIT
 
-HOME=$work/a FORGE_FLINK_PORT=$flink "$bin" serve --port $http --root "$work/a" >"$work/a.log" 2>&1 &
+HOME=$work/a XDG_DATA_HOME=$work/a/.local/share FORGE_FLINK_PORT=$flink "$bin" serve --port $http --root "$work/a" >"$work/a.log" 2>&1 &
 pids+=($!)
-HOME=$work/b FORGE_FLINK_PORT=$((flink + 1)) "$bin" serve --port $((http + 1)) --root "$work/b" >"$work/b.log" 2>&1 &
+HOME=$work/b XDG_DATA_HOME=$work/b/.local/share FORGE_FLINK_PORT=$((flink + 1)) "$bin" serve --port $((http + 1)) --root "$work/b" >"$work/b.log" 2>&1 &
 pids+=($!)
 for port in $http $((http + 1)); do
   for _ in $(seq 50); do curl -sf "http://127.0.0.1:$port/api/session" >/dev/null && break; sleep 0.2; done

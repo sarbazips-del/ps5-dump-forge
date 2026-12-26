@@ -6,7 +6,7 @@
 
 <p dir="rtl" align="right">یادداشت: نسخهٔ انگلیسی <span dir="ltr"><code>README.md</code></span> مرجع اصلی و به‌روز این مستندات است؛ ممکن است ترجمهٔ فارسی با تغییرات جدید پروژه با کمی تأخیر به‌روزرسانی شود.</p>
 
-<span dir="ltr">PS5 Dump Forge</span> روی <span dir="ltr">PS5</span>، <span dir="ltr">Windows</span>، <span dir="ltr">macOS</span> و <span dir="ltr">Linux</span> اجرا می‌شود. بازی‌ها را در همهٔ فرمت‌ها تبدیل و ویرایش می‌کند: پوشه‌ها، <span dir="ltr">`exfat`</span>، <span dir="ltr">`ffpkg`</span>، <span dir="ltr">`ffpfs`</span>، <span dir="ltr">`ffpfsc`</span> و بسته‌های <span dir="ltr">`FPKG`</span> (<span dir="ltr">`.pkg`</span>).
+<span dir="ltr">PS5 Dump Forge</span> روی <span dir="ltr">PS5</span>، <span dir="ltr">Windows</span>، <span dir="ltr">macOS</span>، <span dir="ltr">Linux</span> و <span dir="ltr">Android ARM64</span> اجرا می‌شود. بازی‌ها را در همهٔ فرمت‌ها تبدیل و ویرایش می‌کند: پوشه‌ها، <span dir="ltr">`exfat`</span>، <span dir="ltr">`ffpkg`</span>، <span dir="ltr">`ffpfs`</span>، <span dir="ltr">`ffpfsc`</span> و بسته‌های <span dir="ltr">`FPKG`</span> (<span dir="ltr">`.pkg`</span>).
 همچنین بازی‌ها را مستقیماً از آرشیوهای <span dir="ltr">`zip`</span>، <span dir="ltr">`7z`</span> و <span dir="ltr">`rar`</span> می‌خواند و دارایی‌های بازی را در بسته‌های <span dir="ltr">`zstd`</span> و <span dir="ltr">`LZ4`</span> بسته‌بندی می‌کند.
 
 فایل‌ها را بین دستگاه‌ها انتقال می‌دهد و می‌تواند یک بازی را در حین انتقال (<span dir="ltr">on the fly</span>) از یک دستگاه به دستگاه دیگر تبدیل کند. رابط کاربری به 12 زبان در دسترس است.
@@ -17,6 +17,7 @@
 | **<span dir="ltr">macOS</span>** | نسخهٔ 11 یا بالاتر، <span dir="ltr">Apple Silicon</span> یا <span dir="ltr">Intel</span> (برای هرکدام یک <span dir="ltr">`.dmg`</span>) | برنامه + <span dir="ltr">CLI</span> |
 | **<span dir="ltr">Windows</span>** | نسخهٔ 10 یا 11 روی <span dir="ltr">x86-64</span>، نسخهٔ 11 روی <span dir="ltr">arm64</span> | برنامه + <span dir="ltr">CLI</span> |
 | **<span dir="ltr">Linux</span>** | <span dir="ltr">x86-64</span> یا <span dir="ltr">arm64</span>، با <span dir="ltr">glibc 2.35+</span> (مثلاً <span dir="ltr">Ubuntu 22.04+</span>) | برنامه (<span dir="ltr">`.AppImage`</span>، بدون نیاز به نصب) + <span dir="ltr">CLI</span> با لینک ایستا (<span dir="ltr">static</span>) |
+| **<span dir="ltr">Android</span>** | <span dir="ltr">Android 7.0+</span> (<span dir="ltr">API 24</span>)، فقط <span dir="ltr">arm64-v8a</span> | برنامهٔ امضاشده (<span dir="ltr">`.apk`</span>) در همان انتشار اصلی |
 
 ## ویژگی‌ها
 
@@ -86,9 +87,15 @@
 ## دانلود و اجرا
 
 هر دانلود در صفحهٔ <span dir="ltr">Releases</span> یک تک‌فایل است، نه آرشیو: برنامهٔ مناسب سیستم و معماری شما (<span dir="ltr">arm64</span> یا <span dir="ltr">x86-64</span>)، یا ابزار خط فرمان مستقل <span dir="ltr">`ps5-dump-forge-cli-<version>-<os>-<arch>`</span>.
-چیزی برای نصب وجود ندارد. برنامه جز فایل‌هایی که خودتان می‌خواهید، فقط داده‌های <span dir="ltr">WebView</span> خودش و داده‌های زبانهٔ اتصال (کلید این دستگاه و دستگاه‌های ذخیره‌شده) را می‌نویسد.
+برنامهٔ دسکتاپ و ابزار خط فرمان نیازی به نصب ندارند؛ اندروید از نصب‌کنندهٔ خودش استفاده می‌کند. برنامه جز فایل‌هایی که خودتان می‌خواهید، فقط داده‌های <span dir="ltr">WebView</span> خودش و داده‌های زبانهٔ اتصال (کلید این دستگاه و دستگاه‌های ذخیره‌شده) را می‌نویسد.
 
 برنامه و صفحهٔ کنسول در هر بار شروع، <span dir="ltr">GitHub</span> را برای نسخهٔ جدیدتر بررسی می‌کنند و آن را پیشنهاد می‌دهند. **به‌روزرسانی** (<span dir="ltr">Update</span>) برنامهٔ دسکتاپ را در همان‌جا جایگزین و دوباره راه‌اندازی می‌کند (اگر پوشه قابل نوشتن نباشد، به‌جای آن دانلود را در مرورگر باز می‌کند). روی <span dir="ltr">PS5</span> هم <span dir="ltr">payload</span> جدید را دانلود می‌کند و به بارگذار <span dir="ltr">ELF</span> می‌سپارد.
+
+### <span dir="ltr">Android ARM64</span> (<span dir="ltr">Android 7.0+</span>، <span dir="ltr">API 24</span>)
+
+فایل <span dir="ltr">`ps5-dump-forge-<version>-android-arm64-v8a.apk`</span> و فایل کنار آن، <span dir="ltr">`ps5-dump-forge-<version>-android-arm64-v8a.apk.sha256`</span>، را مستقیماً از [انتشارهای اصلی](https://github.com/sarbazips-del/ps5-dump-forge/releases) دانلود کنید. هر دو با برچسب اصلی <span dir="ltr">`vX.Y.Z`</span> و همان کامیت منتشر می‌شوند؛ فایل <span dir="ltr">APK</span> خام و امضاشده است، نه <span dir="ltr">AAB</span> و نه داخل <span dir="ltr">ZIP</span>. برای مثال <span dir="ltr">`v0.8.0`</span> از نام <span dir="ltr">`ps5-dump-forge-0.8.0-android-arm64-v8a.apk`</span>، مقدار <span dir="ltr">`versionName`</span> برابر <span dir="ltr">`0.8.0`</span> و <span dir="ltr">`versionCode`</span> برابر <span dir="ltr">`8000`</span> استفاده می‌کند. به‌روزرسانی اندروید همین فورک را بررسی می‌کند؛ منابع دسکتاپ و <span dir="ltr">PS5</span> تغییری نمی‌کنند.
+
+در **تنظیمات ← به‌روزرسانی اندروید ← بررسی به‌روزرسانی** (<span dir="ltr">Settings → Android updates → Check for updates</span>) یا وقتی برنامه هنگام شروع به‌روزرسانی را پیشنهاد می‌کند، **به‌روزرسانی** (<span dir="ltr">Update</span>) را بزنید. برنامه به‌صورت خصوصی دانلود می‌کند، مقدار <span dir="ltr">SHA-256</span>، شناسهٔ بسته، نسخه، معماری <span dir="ltr">ARM64</span> و امضای برنامهٔ نصب‌شده را بررسی می‌کند و سپس نصب‌کنندهٔ اندروید را باز می‌کند. شما باید در آن‌جا تأیید کنید؛ اگر اجازه خواسته شد، نصب از این برنامه را مجاز کنید و دوباره تلاش کنید. برنامه هرگز بی‌صدا نصب یا به نسخهٔ قدیمی‌تر برنمی‌گردد. فایل <span dir="ltr">APK</span> با گواهی امضای متفاوت نمی‌تواند روی نصب فعلی به‌روزرسانی شود؛ حذف برنامه داده‌های خصوصی آن را پاک می‌کند. [راهنمای انتشار و امضا (انگلیسی)](docs/android-release.md) · [راهنمای انتشار (فارسی)](docs/android-release.fa.md).
 
 ### <span dir="ltr">PS5</span> (جیلبریک‌شده، با یک بارگذار <span dir="ltr">ELF</span>)
 

@@ -1,11 +1,14 @@
 // The update toast: checked once per start (update.ts); Later hides it until the app or page closes.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api, errorText, events, prettyBytes, runtimePlatform, web, type UpdateProgress } from "./api";
 import { useMessages } from "./i18n";
+import english from "./locales/en";
 import { Icon } from "./icons";
 import { checkUpdate, UPDATE_TIMEOUT } from "./update";
+import { transport } from "forge-transport";
+import { AndroidUpdateError } from "./android-update";
 
 // One check per start, StrictMode's second mount included; any failure is no toast.
 let check: Promise<string | null> | null = null;
@@ -13,6 +16,7 @@ let check: Promise<string | null> | null = null;
 // elsewhere the download opens in the browser.
 let reloads = false;
 let installs = false;
+let android = false;
 function newer(): Promise<string | null> {
   check ??= api
     .updateTarget()
@@ -20,7 +24,8 @@ function newer(): Promise<string | null> {
       if (!t) return null;
       reloads = web && (await runtimePlatform()) === "ps5";
       installs = !web && t.selfUpdate === true;
-      return checkUpdate(t);
+      android = t.platform === "android";
+      return t.platform === "android" ? (transport.discoverAndroidUpdate?.() ?? Promise.resolve(null)) : checkUpdate(t);
     })
     .catch(() => null);
   return check;
@@ -32,10 +37,19 @@ export function UpdateToast(props: { onShow: (shown: boolean) => void }) {
   const t = useMessages().update;
   const [version, setVersion] = useState<string | null>(null);
   const [state, setState] = useState<State>({ step: "offer" });
+  const manual = useRef(false);
+  useEffect(() => {
+    const onManual = (e: Event) => {
+      const version = (e as CustomEvent<string>).detail;
+      if (typeof version === "string") { manual.current = true; setVersion(version); setState({ step: "offer" }); }
+    };
+    window.addEventListener("forge-android-update", onManual);
+    return () => window.removeEventListener("forge-android-update", onManual);
+  }, []);
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   useEffect(() => {
     let live = true;
-    void newer().then((v) => live && setVersion(v));
+    void newer().then((v) => live && !manual.current && setVersion(v));
     return () => {
       live = false;
     };
@@ -43,11 +57,14 @@ export function UpdateToast(props: { onShow: (shown: boolean) => void }) {
   useEffect(() => {
     if (!version || !installs) return;
     let live = true;
+    const native = (e: Event) => { if (live) setProgress((e as CustomEvent<UpdateProgress>).detail); };
+    window.addEventListener("forge-android-progress", native);
     const sub = events.updateProgress((u) => {
       if (live) setProgress(u);
     });
     return () => {
       live = false;
+      window.removeEventListener("forge-android-progress", native);
       void sub.then((unlisten) => unlisten());
     };
   }, [version]);
@@ -64,6 +81,7 @@ export function UpdateToast(props: { onShow: (shown: boolean) => void }) {
   if (!version) return <>{announce("")}{null}</>;
 
   const close = () => setVersion(null);
+  const cancel = () => { void transport.cancelAndroidUpdate?.().catch(() => {}); };
   const update = async () => {
     setProgress(null);
     setState({ step: "updating" });
@@ -71,9 +89,11 @@ export function UpdateToast(props: { onShow: (shown: boolean) => void }) {
       await api.startUpdate(version);
       // The PS5 reloads by itself and the desktop app restarts into the updated copy.
       if (!reloads && !installs) setState({ step: "opened" });
+      if (android) setState({ step: "opened" });
     } catch (e) {
       setProgress(null);
-      setState({ step: "failed", reason: e === UPDATE_TIMEOUT ? t.timeout(version) : errorText(e) });
+      if (android && e instanceof AndroidUpdateError && e.code === "cancelled") { setState({ step: "offer" }); return; }
+      setState({ step: "failed", reason: e === UPDATE_TIMEOUT ? t.timeout(version) : android && e instanceof AndroidUpdateError ? (t.androidErrors ?? english.update.androidErrors)?.[e.code] ?? e.code : errorText(e) });
     }
   };
   // Opening the download answers at once: its buttons just wait, no spinner.
@@ -102,10 +122,10 @@ export function UpdateToast(props: { onShow: (shown: boolean) => void }) {
           <div className="update-progress">
             {progress?.stage === "installing" ? (
               <>
-                <div className="update-bar installing" role="progressbar" aria-label={t.installingStage}>
+                <div className="update-bar installing" role="progressbar" aria-label={android ? t.androidStage ?? english.update.androidStage : t.installingStage}>
                   <div className="update-bar-fill" />
                 </div>
-                <p className="muted">{t.installingStage}</p>
+                <p className="muted">{android ? t.androidStage ?? english.update.androidStage : t.installingStage}</p>
               </>
             ) : total !== null && total > 0 ? (
               <>
@@ -119,15 +139,16 @@ export function UpdateToast(props: { onShow: (shown: boolean) => void }) {
                 <div className="update-bar indeterminate" role="progressbar" aria-label={t.updating}>
                   <div className="update-bar-fill" />
                 </div>
-                <p className="muted meta">{done > 0 ? prettyBytes(done) : t.installingNote}</p>
+                <p className="muted meta">{done > 0 ? prettyBytes(done) : android ? t.androidStage ?? english.update.androidStage : t.installingNote}</p>
               </>
             )}
           </div>
         ) : (
           spinning && <p className="muted">{t.updatingNote}</p>
         )}
-        {state.step === "opened" && <p className="muted">{web ? t.downloadingCli : t.downloading}</p>}
+        {state.step === "opened" && <p className="muted">{android ? t.androidInstalling ?? english.update.androidInstalling : web ? t.downloadingCli : t.downloading}</p>}
         {state.step === "failed" && <p className="muted backend">{state.reason}</p>}
+        {spinning && android && progress?.stage !== "installing" && <div className="row end"><button className="small" onClick={cancel}>{t.androidCancel ?? english.update.androidCancel}</button></div>}
         {!spinning && (
           <div className="row end">
             {state.step === "offer" || state.step === "updating" ? (

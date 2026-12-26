@@ -7,6 +7,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { basename } from "./paths";
 import { picker, type Listing, type SavedDevices } from "./Picker";
 import type { DropEvent, Transport, Unlisten } from "./transport";
+import { AndroidUpdateError, checkAndroidUpdate, type AndroidCandidate, type InstalledAndroid } from "./android-update";
 
 /** This device's roots in the picker: the home folder and the volume folders there are (Windows:
  * each drive A: to Z:; Linux: also every mounted disk), checked for existence only by
@@ -50,6 +51,64 @@ function onDrop(f: (d: DropEvent) => void, over?: (at: { x: number; y: number } 
 }
 
 let selfUpdates = false;
+let android = false;
+let androidInstalled: InstalledAndroid | null = null;
+let androidCandidate: AndroidCandidate | null = null;
+let androidDiscovery: Promise<string | null> | null = null;
+
+function nativeError(e: unknown): never {
+  if (e === "not-found") throw new AndroidUpdateError("http", 404);
+  if (typeof e === "string" && ["offline", "timeout", "rate-limit", "http", "invalid", "checksum", "incompatible", "unsupported", "package", "signature", "permission", "cancelled", "installer", "busy"].includes(e)) throw new AndroidUpdateError(e as AndroidUpdateError["code"]);
+  if (e instanceof Error) throw e;
+  throw new AndroidUpdateError("unsupported");
+}
+
+const nativeFetch: typeof fetch = async (input, init) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  const match = /^https:\/\/github\.com\/sarbazips-del\/ps5-dump-forge\/releases\/download\/v([^/]+)\/[^/]+\.apk\.sha256$/.exec(url);
+  if (!match) return fetch(input, init);
+  if (init?.signal?.aborted) throw new AndroidUpdateError("cancelled");
+  const result = await invoke<{ text: string }>("android_update_checksum", { version: match[1] }).catch(nativeError);
+  return new Response(result.text, { status: 200 });
+};
+
+export async function discoverAndroidUpdate(): Promise<string | null> {
+  if (!android) return null;
+  if (androidDiscovery) return androidDiscovery;
+  const request = (async () => {
+    if (!androidInstalled) androidInstalled = await invoke<InstalledAndroid>("android_update_info").catch(nativeError);
+    androidCandidate = await checkAndroidUpdate(androidInstalled, nativeFetch);
+    return androidCandidate?.version ?? null;
+  })();
+  androidDiscovery = request;
+  try { return await request; }
+  finally { if (androidDiscovery === request) androidDiscovery = null; }
+}
+
+export async function installAndroidUpdate(version: string): Promise<void> {
+  if (!android || !androidCandidate || androidCandidate.version !== version) throw new AndroidUpdateError("invalid");
+  const { checksum, size } = androidCandidate;
+  let last = -1;
+  let downloading = true;
+  const timer = setInterval(() => {
+    void invoke<{ done: number; total: number; active: boolean }>("android_update_status").then((s) => {
+      if (downloading && s.done !== last) {
+        last = s.done;
+        window.dispatchEvent(new CustomEvent("forge-android-progress", { detail: { done: s.done, total: s.total, stage: "downloading" } }));
+      }
+    }).catch(() => {});
+  }, 400);
+  try {
+    await invoke("android_update_download", { version, checksum, size }).catch(nativeError);
+    downloading = false;
+    window.dispatchEvent(new CustomEvent("forge-android-progress", { detail: { done: size, total: size, stage: "installing" } }));
+    await invoke("android_update_install", { version, checksum, size }).catch(nativeError);
+  } finally { downloading = false; clearInterval(timer); }
+}
+
+export async function cancelAndroidUpdate(): Promise<void> {
+  await invoke("android_update_cancel").catch(nativeError);
+}
 
 export const transport: Transport = {
   web: false,
@@ -67,11 +126,14 @@ export const transport: Transport = {
   notifications: () => Promise.resolve(null),
   setNotifications: () => Promise.resolve(null),
   updateTarget: async () => {
-    const t = await invoke<{ version: string; asset: string; selfUpdate?: boolean }>("update_target");
+    const t = await invoke<{ version: string; asset: string; selfUpdate?: boolean; platform?: "android" | "desktop"; repository?: string }>("update_target");
     selfUpdates = t.selfUpdate === true;
+    android = t.platform === "android";
     return t;
   },
-  startUpdate: (version) => invoke(selfUpdates ? "install_update" : "open_update", { version }),
+  startUpdate: (version) => android ? installAndroidUpdate(version) : invoke(selfUpdates ? "install_update" : "open_update", { version }),
+  discoverAndroidUpdate,
+  cancelAndroidUpdate,
   onDrop,
   // A drop here is a host path: an `add` takes it as it is.
   stage: () => Promise.reject("Uploads are for the web page only."),

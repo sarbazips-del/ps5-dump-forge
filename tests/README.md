@@ -108,7 +108,7 @@ small files), `game-lz4` (AMPR, ~17 MB), `game-small` (~13 MB), and each server'
 | 13 | LZ4 pack peer → peer | two-pass pack of `game-lz4` from a peer into a peer folder, unpacked and hashed |
 | 14 | browser upload/download | the Transfer screen's This browser pane (upload, Download N files): `connect/upload` in 8 MiB chunks, 4 at once; `connect/download` |
 | 15 | cancel a transfer | nothing half-written left on the peer |
-| 16 | refusals | editing/deleting peer paths, a `.pkg` source on a peer, taken names, escaping the share root |
+| 16 | refusals and peer storage | editing a peer image, a `.pkg` source on a peer, taken names, escaping or deleting the share root; moving and deleting a disposable file on the peer |
 | 17 | job slots | a transfer (1k files) beside a convert; a transfer of the converting game refused |
 | 18 | NAS saved | guest NAS saved on both, online, its shares and game listed over SMB |
 | 19 | NAS games, refusals | the console converts (`.ffpkg`) and copies a NAS game; A copies one, hashed; no edit, a share root not deleted (NAS folders can be deleted now) |

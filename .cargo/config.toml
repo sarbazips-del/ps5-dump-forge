@@ -1,0 +1,4 @@
+[env]
+# unrar_sys 0.5.8 enables lutimes on Linux, but Android's Bionic exposes utimensat
+# instead. Select UnRAR's nanosecond branch without changing other targets or C++ flags.
+CXXFLAGS_aarch64_linux_android = "-DUNIX_TIME_NS"

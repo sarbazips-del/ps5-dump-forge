@@ -74,9 +74,12 @@ export interface Transport {
   notifications(): Promise<boolean | null>;
   setNotifications(on: boolean): Promise<boolean | null>;
   /** Null when this build gets no updates. */
-  updateTarget(): Promise<{ version: string; asset: string; selfUpdate?: boolean } | null>;
+  updateTarget(): Promise<{ version: string; asset: string; selfUpdate?: boolean; platform?: "android" | "desktop"; repository?: string } | null>;
   /** PS5: elfldr loads it and the page reloads once the new server answers; the app where it can replace itself (`selfUpdate`): downloads, installs and restarts; elsewhere opens the download in the browser. */
   startUpdate(version: string): Promise<void>;
+  /** Android only; optional on the HTTP/desktop transports. */
+  discoverAndroidUpdate?(): Promise<string | null>;
+  cancelAndroidUpdate?(): Promise<void>;
   /** `over`: the pointer (CSS pixels) while dragged over, null when they leave or drop. */
   onDrop(f: (d: DropEvent) => void, over?: (at: { x: number; y: number } | null) => void): Unlisten;
   /** http build: resolves with the staged path (an `add`'s `from`); rejects with the server's error or on `signal`. The app rejects. */

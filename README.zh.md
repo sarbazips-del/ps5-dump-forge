@@ -4,7 +4,7 @@
 
 *英文版 [README.md](README.md) 是当前版本，本译文的更新可能滞后。*
 
-PS5 Dump Forge 可在 PS5、Windows、macOS 和 Linux 上运行。它能转换和编辑所有格式的游戏：文件夹、`exfat`、`ffpkg`、`ffpfs`、`ffpfsc` 以及 `FPKG`（`.pkg`）安装包。它还能直接从 `zip`、`7z` 和 `rar` 压缩包读取游戏，并把游戏资源打包成 `zstd` 和 `LZ4` 资源包。
+PS5 Dump Forge 可在 PS5、Windows、macOS、Linux 和 Android ARM64 上运行。它能转换和编辑所有格式的游戏：文件夹、`exfat`、`ffpkg`、`ffpfs`、`ffpfsc` 以及 `FPKG`（`.pkg`）安装包。它还能直接从 `zip`、`7z` 和 `rar` 压缩包读取游戏，并把游戏资源打包成 `zstd` 和 `LZ4` 资源包。
 
 它可以在设备之间传输文件，也可以在游戏从一台设备传到另一台的途中进行转换。界面提供 12 种语言。
 
@@ -14,6 +14,7 @@ PS5 Dump Forge 可在 PS5、Windows、macOS 和 Linux 上运行。它能转换�
 | **macOS** | 11 或更高版本，Apple Silicon 或 Intel（各有一个 `.dmg`） | 应用 + CLI |
 | **Windows** | x86-64 上的 10 或 11，arm64 上的 11 | 应用 + CLI |
 | **Linux** | x86-64 或 arm64，glibc 2.35+（如 Ubuntu 22.04+） | 应用（`.AppImage`，免安装）+ 静态 CLI |
+| **Android** | Android 7.0+（API 24），仅 `arm64-v8a` | 已签名应用（`.apk`），在同一个主发行版中 |
 
 ## 功能
 
@@ -74,9 +75,15 @@ PS4 更新无法单独转换，因为它只包含有改动的文件。请在“�
 
 ## 下载和运行
 
-Releases 页面上的每个下载项都是单个文件，不是压缩包：可以是适用于您的系统和架构（arm64 或 x86-64）的应用，也可以是单独的命令行工具 `ps5-dump-forge-cli-<version>-<os>-<arch>`。无需安装任何东西。除了您要求生成的文件外，应用只会写入自己的 WebView 数据和“连接”的数据（本设备的密钥和已保存的设备）。
+Releases 页面上的每个下载项都是单个文件，不是压缩包：可以是适用于您的系统和架构（arm64 或 x86-64）的应用，也可以是单独的命令行工具 `ps5-dump-forge-cli-<version>-<os>-<arch>`。桌面应用和 CLI 无需安装；Android 使用其安装器。除了您要求生成的文件外，应用只会写入自己的 WebView 数据和“连接”的数据（本设备的密钥和已保存的设备）。
 
 应用和主机上的页面每次启动时都会向 GitHub 检查是否有新版本，有则提示更新。**更新**（Update）会原地替换桌面应用并重启它（如果所在文件夹不可写，则改为在浏览器中打开下载链接）。在 PS5 上，它会下载新的载荷并交给 ELF 加载器。
+
+### Android ARM64（Android 7.0+，API 24）
+
+直接从[主发行版](https://github.com/sarbazips-del/ps5-dump-forge/releases)下载 `ps5-dump-forge-<version>-android-arm64-v8a.apk` 及其旁边的 `ps5-dump-forge-<version>-android-arm64-v8a.apk.sha256`。两者共享主标签 `vX.Y.Z` 和提交；签名 APK 是原始文件，不是 AAB，也没有外层 ZIP。例如，`v0.8.0` 使用 `ps5-dump-forge-0.8.0-android-arm64-v8a.apk`，Android `versionName` 是 `0.8.0`，`versionCode` 是 `8000`。Android 检查此 fork；桌面和 PS5 的更新来源不变。
+
+在**设置 → Android 更新 → 检查更新**（Settings → Android updates → Check for updates）中，或应用启动时提示更新时，点**更新**（Update）。应用私下下载，检查 SHA-256、包 ID、版本、ARM64 和已安装应用的签名证书，再打开 Android 安装器。您必须在安装器中确认；如果系统请求权限，请允许此应用安装并重试。应用不会静默安装或降级。证书不同的 APK 无法更新现有安装；卸载会删除应用的私有数据。[发行与签名指南（英文）](docs/android-release.md) · [发行指南（波斯语）](docs/android-release.fa.md)。
 
 ### PS5（已越狱，带 ELF 加载器）
 
