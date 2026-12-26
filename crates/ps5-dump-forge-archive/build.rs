@@ -11,6 +11,8 @@ fn main() {
     } else if var("CARGO_CFG_TARGET_OS") == "android" {
         // unrar_sys explicitly disables C++ runtime linking. The NDK's static libc++ also
         // avoids requiring a separate libc++_shared.so in the APK (one Rust shared library).
+        let dir = android_cpp_runtime();
+        println!("cargo:rustc-link-search=native={}", dir.display());
         println!("cargo:rustc-link-lib=static=c++_static");
     }
     let w = if var("CARGO_CFG_TARGET_OS") == "windows" || var("CARGO_CFG_TARGET_ENV") == "ps5" {
@@ -65,6 +67,89 @@ fn main() {
         .cargo_metadata(false)
         .file(&src)
         .compile("forge_rar_abi");
+}
+
+fn android_cpp_runtime() -> std::path::PathBuf {
+    use std::path::{Path, PathBuf};
+    const NDK: &str = "29.0.14206865";
+    let env = |key: &str| {
+        std::env::var_os(key)
+            .map(PathBuf::from)
+            .filter(|p| !p.as_os_str().is_empty())
+    };
+    for key in [
+        "NDK_HOME",
+        "ANDROID_NDK_HOME",
+        "ANDROID_NDK_ROOT",
+        "ANDROID_NDK",
+        "ANDROID_HOME",
+        "ANDROID_SDK_ROOT",
+    ] {
+        println!("cargo:rerun-if-env-changed={key}");
+    }
+    let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let triple = match arch.as_str() {
+        "aarch64" => "aarch64-linux-android",
+        "arm" => "arm-linux-androideabi",
+        "x86" => "i686-linux-android",
+        "x86_64" => "x86_64-linux-android",
+        "riscv64" => "riscv64-linux-android",
+        _ => panic!("unsupported Android UnRAR target: {arch}"),
+    };
+    let filename = "libc++_static.a";
+    let compiler = cc::Build::new().cpp(true).get_compiler();
+    if let Ok(out) = compiler
+        .to_command()
+        .arg(format!("--print-file-name={filename}"))
+        .output()
+        && out.status.success()
+        && let Ok(path) = String::from_utf8(out.stdout)
+    {
+        let path = Path::new(path.trim());
+        if path.is_file() && path.is_absolute() {
+            return path.parent().unwrap().to_path_buf();
+        }
+    }
+    let mut roots = Vec::new();
+    for key in [
+        "NDK_HOME",
+        "ANDROID_NDK_HOME",
+        "ANDROID_NDK_ROOT",
+        "ANDROID_NDK",
+    ] {
+        if let Some(root) = env(key) {
+            roots.push(root);
+        }
+    }
+    for key in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+        if let Some(sdk) = env(key) {
+            roots.push(sdk.join("ndk").join(NDK));
+            roots.push(sdk.join("ndk-bundle"));
+            if let Ok(entries) = std::fs::read_dir(sdk.join("ndk")) {
+                roots.extend(entries.flatten().map(|e| e.path()));
+            }
+        }
+    }
+    for root in roots {
+        if let Ok(hosts) = std::fs::read_dir(root.join("toolchains/llvm/prebuilt")) {
+            for host in hosts.flatten() {
+                let base = host.path().join("sysroot/usr/lib").join(triple);
+                let dirs = std::iter::once(base.clone()).chain(
+                    std::fs::read_dir(&base)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|e| e.path()),
+                );
+                for dir in dirs {
+                    if dir.join(filename).is_file() {
+                        return dir;
+                    }
+                }
+            }
+        }
+    }
+    panic!("Android NDK {filename} not found for {triple}; set NDK_HOME to the installed NDK");
 }
 
 const DLL_HPP: &str = r#"
