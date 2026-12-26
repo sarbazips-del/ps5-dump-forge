@@ -38,10 +38,15 @@ export function UpdateToast(props: { onShow: (shown: boolean) => void }) {
   const [version, setVersion] = useState<string | null>(null);
   const [state, setState] = useState<State>({ step: "offer" });
   const manual = useRef(false);
+  const updating = useRef(false);
   useEffect(() => {
     const onManual = (e: Event) => {
       const version = (e as CustomEvent<string>).detail;
-      if (typeof version === "string") { manual.current = true; setVersion(version); setState({ step: "offer" }); }
+      if (typeof version === "string" && !updating.current) {
+        // Settings can finish before the automatic target lookup; this event is Android-only.
+        android = true; installs = true; reloads = false;
+        manual.current = true; setVersion(version); setState({ step: "offer" });
+      }
     };
     window.addEventListener("forge-android-update", onManual);
     return () => window.removeEventListener("forge-android-update", onManual);
@@ -83,6 +88,8 @@ export function UpdateToast(props: { onShow: (shown: boolean) => void }) {
   const close = () => setVersion(null);
   const cancel = () => { void transport.cancelAndroidUpdate?.().catch(() => {}); };
   const update = async () => {
+    if (updating.current) return;
+    updating.current = true;
     setProgress(null);
     setState({ step: "updating" });
     try {
@@ -94,7 +101,7 @@ export function UpdateToast(props: { onShow: (shown: boolean) => void }) {
       setProgress(null);
       if (android && e instanceof AndroidUpdateError && e.code === "cancelled") { setState({ step: "offer" }); return; }
       setState({ step: "failed", reason: e === UPDATE_TIMEOUT ? t.timeout(version) : android && e instanceof AndroidUpdateError ? (t.androidErrors ?? english.update.androidErrors)?.[e.code] ?? e.code : errorText(e) });
-    }
+    } finally { updating.current = false; }
   };
   // Opening the download answers at once: its buttons just wait, no spinner.
   const spinning = state.step === "updating" && (reloads || installs);

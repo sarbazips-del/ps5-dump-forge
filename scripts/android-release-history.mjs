@@ -1,9 +1,17 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ANDROID_REPOSITORY, MAX_VERSION_CODE, androidAssetName, compareVersions, versionCode, versionFromTag } from "../app/src/android-version.mjs";
+
+export function assertMainCommit(commit, { cwd = process.cwd(), main = "refs/remotes/origin/main" } = {}) {
+  if (!/^[a-f0-9]{40}$/i.test(commit)) throw new Error("commit must be a full Git SHA");
+  const result = spawnSync("git", ["merge-base", "--is-ancestor", commit, main], { cwd, encoding: "utf8" });
+  if (result.error) throw new Error(`cannot check main ancestry: ${result.error.message}`);
+  if (result.status === 1) throw new Error(`tag commit ${commit} is not on main (${main}); refusing to publish from another branch`);
+  if (result.status !== 0) throw new Error(`cannot check main ancestry (${main}): ${String(result.stderr ?? "").trim() || `git exited ${result.status}`}`);
+}
 
 export function inspectHistory(releases, tag, version, floor = 0, commit = "") {
   if (!Array.isArray(releases)) throw new Error("GitHub releases must be an array");
@@ -32,6 +40,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const option = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
     const tag = option("--tag"), version = option("--version"), input = option("--releases"), output = option("--github-output"), commit = option("--commit");
     if (!tag || !version) throw new Error("usage: android-release-history.mjs --tag vX.Y.Z --version X.Y.Z [--commit SHA] [--releases file] [--github-output file]");
+    if (commit) assertMainCommit(commit);
     const repo = process.env.GH_REPO || ANDROID_REPOSITORY;
     const raw = input ? fs.readFileSync(input, "utf8") : execFileSync("gh", ["api", "--paginate", "--slurp", `repos/${repo}/releases?per_page=100`], { encoding: "utf8" });
     const parsed = JSON.parse(raw);

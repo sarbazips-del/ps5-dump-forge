@@ -7,7 +7,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { basename } from "./paths";
 import { picker, type Listing, type SavedDevices } from "./Picker";
 import type { DropEvent, Transport, Unlisten } from "./transport";
-import { AndroidUpdateError, checkAndroidUpdate, type AndroidCandidate, type InstalledAndroid } from "./android-update";
+import { AndroidUpdateError, androidDiscovery, checkAndroidUpdate, type AndroidCandidate, type InstalledAndroid } from "./android-update";
 
 /** This device's roots in the picker: the home folder and the volume folders there are (Windows:
  * each drive A: to Z:; Linux: also every mounted disk), checked for existence only by
@@ -52,9 +52,7 @@ function onDrop(f: (d: DropEvent) => void, over?: (at: { x: number; y: number } 
 
 let selfUpdates = false;
 let android = false;
-let androidInstalled: InstalledAndroid | null = null;
 let androidCandidate: AndroidCandidate | null = null;
-let androidDiscovery: Promise<string | null> | null = null;
 
 function nativeError(e: unknown): never {
   if (e === "not-found") throw new AndroidUpdateError("http", 404);
@@ -72,17 +70,20 @@ const nativeFetch: typeof fetch = async (input, init) => {
   return new Response(result.text, { status: 200 });
 };
 
+const findAndroidUpdate = androidDiscovery(
+  () => invoke<InstalledAndroid>("android_update_info").catch(nativeError),
+  (installed) => checkAndroidUpdate(installed, nativeFetch),
+);
+
 export async function discoverAndroidUpdate(): Promise<string | null> {
   if (!android) return null;
-  if (androidDiscovery) return androidDiscovery;
-  const request = (async () => {
-    if (!androidInstalled) androidInstalled = await invoke<InstalledAndroid>("android_update_info").catch(nativeError);
-    androidCandidate = await checkAndroidUpdate(androidInstalled, nativeFetch);
+  try {
+    androidCandidate = await findAndroidUpdate();
     return androidCandidate?.version ?? null;
-  })();
-  androidDiscovery = request;
-  try { return await request; }
-  finally { if (androidDiscovery === request) androidDiscovery = null; }
+  } catch (e) {
+    androidCandidate = null;
+    throw e;
+  }
 }
 
 export async function installAndroidUpdate(version: string): Promise<void> {

@@ -1,8 +1,12 @@
 // Android release/updater safety tests; plain Node, no network or signing material.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { ANDROID_APPLICATION_ID, ANDROID_REPOSITORY, MAX_VERSION_CODE, androidAssetName, androidChecksumName, androidChecksumUrl, androidDownloadUrl, compareVersions, isCandidateUpdate, parseStableVersion, versionCode, versionFromTag } from "../src/android-version.mjs";
 import { resolveRelease } from "../../scripts/android-release-version.mjs";
-import { inspectHistory } from "../../scripts/android-release-history.mjs";
+import { assertMainCommit, inspectHistory } from "../../scripts/android-release-history.mjs";
 const U = await import("../src/android-update.ts");
 
 const installed = { versionName: "0.7.2", versionCode: 7002, arm64: true, applicationId: ANDROID_APPLICATION_ID };
@@ -92,4 +96,39 @@ assert.throws(() => inspectHistory([release("0.8.0")], "v0.8.0", "0.8.0"), /alre
 assert.throws(() => inspectHistory([release("0.9.0")], "v0.8.0", "0.8.0"), /not newer/);
 assert.throws(() => inspectHistory([], "v0.8.0", "0.8.0", 8000), /floor/);
 assert.equal(inspectHistory([release("0.7.2", { prerelease: true })], "v0.8.0", "0.8.0").previous_tag, "");
-console.log("Android updater: canonical version/assets, stable ordering, checksum integrity, GitHub failures, pagination and release history");
+
+const temp = mkdtempSync(path.join(tmpdir(), "forge-main-history-"));
+const git = (args) => execFileSync("git", args, { cwd: temp, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+try {
+  git(["init", "-b", "main"]);
+  git(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "base"]);
+  const base = git(["rev-parse", "HEAD"]);
+  git(["checkout", "-b", "feature"]);
+  git(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "feature"]);
+  const feature = git(["rev-parse", "HEAD"]);
+  git(["checkout", "main"]);
+  git(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "main"]);
+  const main = git(["rev-parse", "HEAD"]);
+  git(["update-ref", "refs/remotes/origin/main", main]);
+  assert.doesNotThrow(() => assertMainCommit(main, { cwd: temp }));
+  assert.doesNotThrow(() => assertMainCommit(base, { cwd: temp }));
+  assert.throws(() => assertMainCommit(feature, { cwd: temp }), /not on main/);
+  assert.throws(() => assertMainCommit("bad", { cwd: temp }), /full Git SHA/);
+} finally { rmSync(temp, { recursive: true, force: true }); }
+
+let metadata = installed, lookups = 0, finish;
+const discovery = U.androidDiscovery(async () => { lookups++; return metadata; }, async (i) => new Promise((resolve) => { finish = () => resolve(i.versionName === "0.8.0" ? null : { version: "0.8.0", versionCode: 8000, asset: apk, checksumAsset: `${apk}.sha256`, checksum: hash, size: 100 }); }));
+const first = discovery(), concurrent = discovery();
+assert.equal(first, concurrent, "concurrent checks share one request");
+await new Promise(setImmediate);
+assert.equal(lookups, 1);
+finish(); assert.equal((await first)?.version, "0.8.0");
+metadata = { ...installed, versionName: "0.8.0", versionCode: 8000 };
+const afterInstall = discovery();
+await new Promise(setImmediate);
+finish(); assert.equal(await afterInstall, null, "the next check rereads package metadata");
+assert.equal(lookups, 2);
+let attempts = 0;
+const retry = U.androidDiscovery(async () => { if (++attempts === 1) throw new Error("offline"); return installed; }, async () => null);
+await assert.rejects(retry(), /offline/); assert.equal(await retry(), null); assert.equal(attempts, 2);
+console.log("Android updater: canonical version/assets, stable ordering, checksum integrity, GitHub failures, pagination, fresh package state and release history");

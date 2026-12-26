@@ -13,6 +13,19 @@ export class AndroidUpdateError extends Error {
   constructor(code: AndroidErrorCode, status?: number) { super(code); this.code = code; this.status = status; }
 }
 
+/** Concurrent checks share one request; later checks read the installed package again. */
+export function androidDiscovery(info: () => Promise<InstalledAndroid>, find: (installed: InstalledAndroid) => Promise<AndroidCandidate | null>): () => Promise<AndroidCandidate | null> {
+  let pending: Promise<AndroidCandidate | null> | null = null;
+  return () => {
+    if (pending) return pending;
+    const request = Promise.resolve().then(info).then(find);
+    pending = request;
+    const clear = () => { if (pending === request) pending = null; };
+    void request.then(clear, clear);
+    return request;
+  };
+}
+
 const record = (v: unknown): Record<string, unknown> | null => typeof v === "object" && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : null;
 const positive = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v > 0 && v <= MAX_APK_SIZE;
 
