@@ -260,8 +260,10 @@ class AndroidUpdatePlugin(private val host: Activity) : Plugin(host) {
         if (!AndroidUpdatePolicy.metadata(apk.packageName, apk.versionName, code, version, application.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0, apk.splitNames?.isNotEmpty() == true) || code <= installed.second) throw UpdateFailure("package")
         val current = if (Build.VERSION.SDK_INT >= 33) host.packageManager.getPackageInfo(host.packageName, PackageManager.PackageInfoFlags.of(flags)) else @Suppress("DEPRECATION") host.packageManager.getPackageInfo(host.packageName, flags.toInt())
         if (signer(current) == null || signer(apk) == null || signer(current) != signer(apk)) throw UpdateFailure("signature")
-        if (Build.VERSION.SDK_INT >= 28 && (apk.signingInfo == null || apk.signingInfo.hasMultipleSigners())) throw UpdateFailure("signature")
-        if (Build.VERSION.SDK_INT >= 28 && (apk.signingInfo?.hasPastSigningCertificates() == true)) throw UpdateFailure("signature")
+        if (Build.VERSION.SDK_INT >= 28) {
+            val signing = apk.signingInfo ?: throw UpdateFailure("signature")
+            if (signing.hasMultipleSigners() || signing.hasPastSigningCertificates()) throw UpdateFailure("signature")
+        }
         val libs = ZipFile(file).use { z -> z.entries().asSequence().map { it.name }.filter { it.startsWith("lib/") && it.endsWith(".so") }.toList() }
         if (!AndroidUpdatePolicy.arm64Only(libs)) throw UpdateFailure("incompatible")
     }

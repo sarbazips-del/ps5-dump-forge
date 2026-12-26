@@ -222,9 +222,10 @@ jobs:
           sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
           if [[ ! -x "$sdkmanager" ]]; then sdkmanager=$(command -v sdkmanager || true); fi
           if [[ -z "$sdkmanager" ]]; then echo "::error::sdkmanager not found under $sdk or in PATH"; exit 1; fi
-          if ! { (yes || true) | "$sdkmanager" --licenses && "$sdkmanager" 'platform-tools' 'platforms;android-37' 'build-tools;37.0.0' 'ndk;29.0.13846066'; } > /tmp/forge-android-sdk.log 2>&1; then
+          if ! { (printf 'y\n%.0s' {1..64} || true) | "$sdkmanager" --install 'platform-tools' 'platforms;android-37' 'build-tools;37.0.0' 'ndk;29.0.13846066'; } > /tmp/forge-android-sdk.log 2>&1; then
             cat /tmp/forge-android-sdk.log
-            diagnostics=$(tail -20 /tmp/forge-android-sdk.log)
+            diagnostics=$(grep -i -E 'error|warning|exception|failed|not found|not installed|accept\?' /tmp/forge-android-sdk.log | tail -15 || true)
+            if [[ -z $diagnostics ]]; then diagnostics=$(tail -20 /tmp/forge-android-sdk.log); fi
             diagnostics=${diagnostics//'%'/'%25'}
             diagnostics=${diagnostics//$'\r'/'%0D'}
             diagnostics=${diagnostics//$'\n'/'%0A'}
